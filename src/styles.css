@@ -220,7 +220,7 @@ input:focus-visible, select:focus-visible, button:focus-visible, summary:focus-v
 }
 
 .files li { border-bottom: 1px solid var(--border); }
-.file-row { display: flex; align-items: center; }
+.file-row { display: flex; align-items: center; border-left: 3px solid transparent; transition: background-color 120ms ease; }
 .commit-file, #select-all-files { flex: none; min-height: 0; width: 16px; height: 16px; padding: 0; accent-color: #578bea; }
 .commit-file { margin: 0 0 0 12px; }
 #select-all-files { margin: 0; }
@@ -320,17 +320,18 @@ button.revert-pending:enabled:hover { border-color: #70404a; background: #48252c
   width: 100%;
   padding: 12px 17px;
   border: 0;
-  border-left: 3px solid transparent;
   border-radius: 0;
   background: transparent;
   color: var(--text);
   text-align: left;
 }
 
-.file-select:enabled:hover { background: #1e2a39; }
-.file-select.range-selected { background: #28394f; }
-.file-select[aria-pressed='true'] { border-left-color: var(--focus); background: #202f44; }
-.file-select:focus-visible { outline-offset: -3px; }
+.file-row:has(.file-select:enabled):hover { background: #1b232e; }
+.file-select:enabled:hover { background: transparent; }
+.file-row:has(.file-select.range-selected) { background: #28394f; }
+.file-row:has(.file-select[aria-pressed='true']) { border-left-color: var(--focus); background: #202f44; }
+.file-select.range-selected, .file-select[aria-pressed='true'] { background: transparent; }
+.file-select:focus-visible { outline: none; }
 .file-path { display: block; font: 13px var(--mono); overflow-wrap: anywhere; white-space: pre-wrap; }
 .file-states { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
 .state { padding: 2px 6px 3px; border-radius: 4px; font-size: 12px; }
