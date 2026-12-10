@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('visorgit', {
+  chooseWorktreeFolder: () => ipcRenderer.invoke('worktree:choose-folder'),
   openWorktree: (path) => ipcRenderer.invoke('worktree:open', path),
   openWorktreeGroup: (groupName) => ipcRenderer.invoke('worktree:open-group', groupName),
   getSavedWorktrees: () => ipcRenderer.invoke('worktree:get-saved'),

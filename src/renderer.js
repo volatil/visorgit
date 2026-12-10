@@ -1,6 +1,3 @@
-const form = document.querySelector('#open-worktree');
-const pathInput = document.querySelector('#path');
-const openButton = document.querySelector('#open');
 const branch = document.querySelector('#branch');
 const branchName = document.querySelector('#branch-name');
 const count = document.querySelector('#count');
@@ -18,6 +15,7 @@ const pushBranchesForm = document.querySelector('#push-branches-form');
 const pushBranches = document.querySelector('#push-branches');
 const confirmPushButton = document.querySelector('#confirm-push');
 const savedRepositories = document.querySelector('#saved-repos');
+const addSavedButton = document.querySelector('#add-saved');
 const renameSavedButton = document.querySelector('#rename-saved');
 const removeSavedButton = document.querySelector('#remove-saved');
 const renameDialog = document.querySelector('#rename-dialog');
@@ -32,6 +30,7 @@ let refreshQueue = Promise.resolve();
 let savedRepositoriesRevision = 0;
 let savedWorktrees = [];
 let activeView;
+let opening = false;
 let writing = false;
 let checkedFiles = new Set();
 
@@ -44,7 +43,7 @@ const changes = {
   T: 'Cambio de tipo',
 };
 
-function renderSavedWorktrees(repositories, selectedPath = pathInput.value) {
+function renderSavedWorktrees(repositories, selectedPath = savedRepositories.value) {
   savedRepositoriesRevision += 1;
   savedWorktrees = repositories;
   savedRepositories.replaceChildren();
@@ -83,9 +82,10 @@ function renderSavedWorktrees(repositories, selectedPath = pathInput.value) {
 }
 
 function updateSavedWorktreeButtons() {
-  const loading = openButton.disabled;
-  const canEdit = !loading && selectedSavedWorktree()?.type === 'worktree';
-  savedRepositories.disabled = loading || !savedWorktrees.length;
+  const busy = opening || writing;
+  const canEdit = !busy && selectedSavedWorktree()?.type === 'worktree';
+  savedRepositories.disabled = busy || !savedWorktrees.length;
+  addSavedButton.disabled = busy;
   renameSavedButton.disabled = !canEdit;
   removeSavedButton.disabled = !canEdit;
 }
@@ -99,8 +99,7 @@ function selectedSavedWorktree() {
 function prepareWorktreeOpen(messageText) {
   worktreeSession = undefined;
   activeView = undefined;
-  pathInput.readOnly = true;
-  openButton.disabled = true;
+  opening = true;
   updateSavedWorktreeButtons();
   showWorktreeError();
   branch.hidden = true;
@@ -115,8 +114,7 @@ function prepareWorktreeOpen(messageText) {
 }
 
 function finishWorktreeOpen() {
-  pathInput.readOnly = false;
-  openButton.disabled = false;
+  opening = false;
   updateSavedWorktreeButtons();
   updateGitButtons();
 }
@@ -124,13 +122,33 @@ function finishWorktreeOpen() {
 savedRepositories.addEventListener('change', () => {
   updateSavedWorktreeButtons();
   const selection = selectedSavedWorktree();
-  if (!selection || openButton.disabled) return;
+  if (!selection || opening || writing) return;
   if (selection.type === 'group') {
     void openSavedGroup(selection.name);
     return;
   }
-  pathInput.value = selection.path;
-  form.requestSubmit();
+  void openSelectedWorktree(selection.path);
+});
+
+addSavedButton.addEventListener('click', async () => {
+  if (opening || writing) return;
+  opening = true;
+  updateSavedWorktreeButtons();
+  updateGitButtons();
+  let path;
+  try {
+    const result = await window.visorgit.chooseWorktreeFolder();
+    if (result.error) showWorktreeError(result.error);
+    path = result.path;
+  } catch {
+    showWorktreeError('No se pudo abrir el selector de carpetas.');
+  } finally {
+    finishWorktreeOpen();
+  }
+  if (path) {
+    savedRepositories.value = '';
+    await openSelectedWorktree(path);
+  }
 });
 
 removeSavedButton.addEventListener('click', async () => {
@@ -140,14 +158,12 @@ removeSavedButton.addEventListener('click', async () => {
   removeSavedButton.disabled = true;
   try {
     const result = await window.visorgit.removeSavedWorktree(path);
-    if (result.error) {
-      showWorktreeError(result.error);
-    } else {
-      showWorktreeError();
-    }
-    renderSavedWorktrees(result.repositories, path);
+    showWorktreeError(result.error);
+    if (result.repositories) renderSavedWorktrees(result.repositories);
   } catch {
-    showWorktreeError('No se pudo quitar el repositorio guardado.');
+    showWorktreeError('No se pudo eliminar el repositorio de la lista.');
+  } finally {
+    updateSavedWorktreeButtons();
   }
 });
 
@@ -253,7 +269,7 @@ function pendingBranches() {
 
 function updateGitButtons() {
   checkedFiles = new Set([...files.querySelectorAll('.commit-file:checked')].map(fileSelectionKey));
-  const busy = writing || openButton.disabled;
+  const busy = writing || opening;
   commitButton.disabled = busy || !checkedFiles.size || !commitMessage.value.trim();
   pushButton.disabled = busy || !pendingBranches().length;
 }
@@ -269,8 +285,6 @@ commitMessage.addEventListener('input', updateGitButtons);
 
 async function runGitOperation({ working, failure, success, run, clearMessage = false }) {
   writing = true;
-  openButton.disabled = true;
-  pathInput.readOnly = true;
   commitMessage.readOnly = true;
   for (const checkbox of files.querySelectorAll('.commit-file')) checkbox.disabled = true;
   updateSavedWorktreeButtons();
@@ -361,7 +375,7 @@ pushBranches.addEventListener('change', () => {
 document.querySelector('#cancel-push').addEventListener('click', () => pushDialog.close());
 pushBranchesForm.addEventListener('submit', (event) => {
   event.preventDefault();
-  if (confirmPushButton.disabled || writing || openButton.disabled) return;
+  if (confirmPushButton.disabled || writing || opening) return;
   const selections = [...pushBranches.querySelectorAll('input:checked')].map(({ value }) => JSON.parse(value));
   pushDialog.close();
   pushSelectedBranches(selections);
@@ -492,7 +506,7 @@ function renderWorktreeGroup(groupName, members) {
 }
 
 async function openSavedGroup(groupName) {
-  if (openButton.disabled) return;
+  if (opening || writing) return;
   prepareWorktreeOpen('Leyendo worktrees del grupo…');
   try {
     const result = await window.visorgit.openWorktreeGroup(groupName);
@@ -509,16 +523,12 @@ async function openSavedGroup(groupName) {
   }
 }
 
-form.addEventListener('submit', async (event) => {
-  event.preventDefault();
-  if (openButton.disabled) return;
-
-  const path = pathInput.value;
+async function openSelectedWorktree(path) {
+  if (opening || writing) return;
   prepareWorktreeOpen('Leyendo cambios…');
 
   try {
     const result = await window.visorgit.openWorktree(path);
-    pathInput.value = result.path ?? result.normalizedPath ?? path;
     if (result.error) showWorktreeError(result.error);
     else {
       worktreeSession = Symbol();
@@ -532,7 +542,7 @@ form.addEventListener('submit', async (event) => {
     if (!worktreeSession) message.hidden = true;
     finishWorktreeOpen();
   }
-});
+}
 
 function refreshWorktree() {
   if (!worktreeSession) return;

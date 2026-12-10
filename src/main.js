@@ -66,11 +66,28 @@ app.whenReady().then(async () => {
   }
 
   let latestOpen = 0;
+  let choosingFolder = false;
   let discarding = false;
   let writing = false;
   function activeWorktreeMap(members) {
     return new Map(members.filter(({ error }) => !error).map((member) => [member.path, member]));
   }
+
+  ipcMain.handle('worktree:choose-folder', async (event) => {
+    if (!isAppWindow(event)) return { error: 'No se pudo abrir el selector de carpetas desde esta ventana.' };
+    if (choosingFolder || writing) return { error: 'Espera a que termine la operación en curso.' };
+    choosingFolder = true;
+    try {
+      const { canceled, filePaths } = await dialog.showOpenDialog(window, {
+        title: 'Agregar repositorio',
+        buttonLabel: 'Seleccionar carpeta',
+        properties: ['openDirectory'],
+      });
+      return canceled ? {} : { path: filePaths[0] };
+    } finally {
+      choosingFolder = false;
+    }
+  });
 
   ipcMain.handle('worktree:open', async (event, path) => {
     if (!isAppWindow(event)) {

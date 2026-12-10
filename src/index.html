@@ -11,25 +11,12 @@
 </head>
 <body>
   <header class="toolbar">
-    <h1>Visor Git</h1>
-    <form id="open-worktree">
-      <label for="path">Ruta del worktree Git (Ubuntu WSL o Windows)</label>
-      <div class="path-controls">
-        <input id="path" name="path" type="text" placeholder="/home/usuario/proyecto" spellcheck="false" autocomplete="off" autofocus>
-        <button id="open" type="submit">Abrir</button>
-      </div>
-      <p class="path-hint">También acepta rutas de Windows, por ejemplo C:\Users\paulo\Proyectos\busca_negocios.</p>
-    </form>
-    <div class="saved-repositories">
-      <label for="saved-repos">Repositorios guardados</label>
-      <div class="saved-controls">
-        <select id="saved-repos" disabled>
-          <option value="">Todavía no hay repositorios guardados</option>
-        </select>
-        <button id="rename-saved" class="secondary-button" type="button" disabled>Renombrar</button>
-        <button id="remove-saved" class="secondary-button" type="button" disabled>Quitar</button>
-      </div>
-    </div>
+    <select id="saved-repos" aria-label="Repositorios guardados" disabled>
+      <option value="">Todavía no hay repositorios guardados</option>
+    </select>
+    <button id="rename-saved" class="secondary-button" type="button" disabled>Renombrar</button>
+    <button id="add-saved" type="button">Agregar repositorio</button>
+    <button id="remove-saved" class="secondary-button" type="button" title="Eliminar de la lista de repositorios guardados" disabled>Eliminar</button>
   </header>
 
   <dialog id="rename-dialog" class="rename-dialog" aria-labelledby="rename-title">
@@ -66,7 +53,7 @@
         </div>
         <p id="branch" class="branch" hidden>Rama <bdi id="branch-name"></bdi></p>
       </header>
-      <p id="message" class="message" role="status">Abre un worktree para ver sus cambios.</p>
+      <p id="message" class="message" role="status">Selecciona o agrega un repositorio para ver sus cambios.</p>
       <p id="error" class="message error" role="alert" hidden></p>
       <ul id="files" class="files" aria-labelledby="changes-title"></ul>
       <form id="commit-form" class="push-form">
