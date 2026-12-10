@@ -135,16 +135,10 @@ input:focus-visible, select:focus-visible, button:focus-visible {
   border-bottom: 1px solid var(--border);
 }
 
-.changes-heading { display: flex; align-items: baseline; gap: 9px; }
+.changes-group { margin: 0 0 7px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.changes-heading { display: flex; align-items: center; gap: 9px; }
 .changes-heading h2 { margin: 0; font-size: 15px; }
-
-#count {
-  padding: 1px 7px 2px;
-  border-radius: 5px;
-  background: var(--raised);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
+.changes-heading label { margin: 0; color: inherit; font: inherit; }
 
 .branch, .message { color: var(--muted); font-size: 13px; }
 .branch { margin: 7px 0 0; overflow-wrap: anywhere; }
@@ -174,7 +168,9 @@ input:focus-visible, select:focus-visible, button:focus-visible {
 
 .files li { border-bottom: 1px solid var(--border); }
 .file-row { display: flex; align-items: center; }
-.commit-file { flex: none; min-height: 0; width: 16px; height: 16px; margin: 0 0 0 12px; accent-color: #578bea; }
+.commit-file, #select-all-files { flex: none; min-height: 0; width: 16px; height: 16px; padding: 0; accent-color: #578bea; }
+.commit-file { margin: 0 0 0 12px; }
+#select-all-files { margin: 0; }
 .file-row .file-select { flex: 1; min-width: 0; }
 
 .push-form { padding: 12px 14px; border-top: 1px solid var(--border); }

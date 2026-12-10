@@ -47,9 +47,10 @@
   <main class="workspace">
     <section class="changes" aria-labelledby="changes-title">
       <header class="changes-header">
+        <p id="changes-group" class="changes-group" hidden></p>
         <div class="changes-heading">
-          <h2 id="changes-title">Archivos con cambios</h2>
-          <span id="count" hidden></span>
+          <input id="select-all-files" type="checkbox" aria-label="Seleccionar o deseleccionar todos los archivos disponibles para el commit" aria-controls="files" hidden disabled>
+          <h2 id="changes-title"><label id="file-selection-label" for="select-all-files">Archivos con cambios</label></h2>
         </div>
         <p id="branch" class="branch" hidden>Rama <bdi id="branch-name"></bdi></p>
       </header>

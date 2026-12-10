@@ -1,7 +1,8 @@
 const branch = document.querySelector('#branch');
 const branchName = document.querySelector('#branch-name');
-const count = document.querySelector('#count');
-const changesTitle = document.querySelector('#changes-title');
+const changesGroup = document.querySelector('#changes-group');
+const selectAllFiles = document.querySelector('#select-all-files');
+const fileSelectionLabel = document.querySelector('#file-selection-label');
 const message = document.querySelector('#message');
 const errorMessage = document.querySelector('#error');
 const files = document.querySelector('#files');
@@ -103,7 +104,6 @@ function prepareWorktreeOpen(messageText) {
   updateSavedWorktreeButtons();
   showWorktreeError();
   branch.hidden = true;
-  count.hidden = true;
   files.replaceChildren();
   checkedFiles.clear();
   showPushStatus();
@@ -268,8 +268,21 @@ function pendingBranches() {
 }
 
 function updateGitButtons() {
-  checkedFiles = new Set([...files.querySelectorAll('.commit-file:checked')].map(fileSelectionKey));
+  const checkboxes = [...files.querySelectorAll('.commit-file')];
+  checkedFiles = new Set(checkboxes.filter(({ checked }) => checked).map(fileSelectionKey));
   const busy = writing || opening;
+  const selected = checkedFiles.size;
+  const total = (activeView?.members ?? []).reduce((sum, member) => sum + (member.files?.length ?? 0), 0);
+  const isGroup = activeView?.type === 'group';
+  changesGroup.hidden = !isGroup;
+  changesGroup.textContent = isGroup ? `Cambios del grupo: ${activeView.groupName}` : '';
+  selectAllFiles.hidden = !activeView;
+  selectAllFiles.disabled = busy || !checkboxes.length;
+  selectAllFiles.checked = checkboxes.length > 0 && selected === checkboxes.length;
+  selectAllFiles.indeterminate = selected > 0 && !selectAllFiles.checked;
+  fileSelectionLabel.textContent = activeView
+    ? `${total} ${total === 1 ? 'archivo modificado' : 'archivos modificados'}${selected ? ` (${selected}/${total} seleccionados)` : ''}`
+    : 'Archivos con cambios';
   commitButton.disabled = busy || !checkedFiles.size || !commitMessage.value.trim();
   pushButton.disabled = busy || !pendingBranches().length;
 }
@@ -281,6 +294,10 @@ function showPushStatus(text = '', error = false) {
 }
 
 files.addEventListener('change', updateGitButtons);
+selectAllFiles.addEventListener('change', () => {
+  for (const checkbox of files.querySelectorAll('.commit-file:enabled')) checkbox.checked = selectAllFiles.checked;
+  updateGitButtons();
+});
 commitMessage.addEventListener('input', updateGitButtons);
 
 async function runGitOperation({ working, failure, success, run, clearMessage = false }) {
@@ -389,11 +406,8 @@ function showWorktreeError(error = '') {
 function renderWorktree(result) {
   showWorktreeError();
   activeView = { type: 'worktree', members: [result] };
-  changesTitle.textContent = 'Archivos con cambios';
   branchName.textContent = worktreeBranch(result);
   branch.hidden = false;
-  count.textContent = result.files.length;
-  count.hidden = false;
   message.hidden = result.files.length > 0;
   message.textContent = 'El árbol de trabajo está limpio.';
 
@@ -435,10 +449,7 @@ function pushDescription(push) {
 function renderWorktreeGroup(groupName, members) {
   showWorktreeError();
   activeView = { type: 'group', groupName, members };
-  changesTitle.textContent = `Cambios del grupo: ${groupName}`;
   branch.hidden = true;
-  count.textContent = members.reduce((total, member) => total + (member.error ? 0 : member.files.length), 0);
-  count.hidden = false;
   message.hidden = true;
 
   const rows = document.createDocumentFragment();
