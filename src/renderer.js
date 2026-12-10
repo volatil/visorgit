@@ -12,6 +12,7 @@ const commitButton = document.querySelector('#commit');
 const fetchButton = document.querySelector('#fetch');
 const fetchCount = document.querySelector('#fetch-count');
 const pushButton = document.querySelector('#push');
+const fileSelection = window.VisorGitFileSelection;
 const operationStatus = document.querySelector('#operation-status');
 const feedbackTimers = new WeakMap();
 const pushDialog = document.querySelector('#push-dialog');
@@ -73,6 +74,8 @@ let writing = false;
 let checkingRemote = false;
 let manualFetch = false;
 let checkedFiles = new Set();
+let rangeSelection = new Set();
+let rangeAnchor;
 const lastRepositoryKey = 'last-repository';
 
 const changes = {
@@ -182,6 +185,8 @@ function selectedSavedWorktree() {
 function resetWorktreeView() {
   worktreeSession = undefined;
   activeView = undefined;
+  rangeSelection = new Set();
+  rangeAnchor = undefined;
   showWorktreeError();
   branch.hidden = true;
   files.replaceChildren();
@@ -309,8 +314,11 @@ function renderFile(file, worktreePath, worktreeLabel = '', showWorktreeContext 
   select.className = 'file-select';
   select.dataset.fileId = file.id;
   select.dataset.worktreePath = worktreePath;
+  select.classList.toggle('range-selected', rangeSelection.has(fileSelectionKey(worktreePath, file.id)));
   select.setAttribute('aria-pressed', 'false');
-  select.addEventListener('click', () => selectDiffFile(file, select, worktreePath, worktreeLabel, showWorktreeContext));
+  select.addEventListener('click', (event) => {
+    handleFileClick(event, file, select, worktreePath, worktreeLabel, showWorktreeContext);
+  });
   const path = document.createElement('bdi');
   path.className = 'file-path';
   path.textContent = file.path;
@@ -346,7 +354,7 @@ function renderFile(file, worktreePath, worktreeLabel = '', showWorktreeContext 
     checkbox.className = 'commit-file';
     checkbox.dataset.path = worktreePath;
     checkbox.dataset.id = file.id;
-    checkbox.checked = checkedFiles.has(fileSelectionKey(checkbox));
+    checkbox.checked = checkedFiles.has(fileSelectionKey(worktreePath, file.id));
     checkbox.disabled = writing;
     checkbox.setAttribute('aria-label', `Incluir ${file.path} en el commit`);
     row.prepend(checkbox);
@@ -354,8 +362,44 @@ function renderFile(file, worktreePath, worktreeLabel = '', showWorktreeContext 
   return row;
 }
 
-function fileSelectionKey(checkbox) {
-  return JSON.stringify([checkbox.dataset.path, checkbox.dataset.id]);
+function handleFileClick(event, file, button, worktreePath, worktreeLabel, showWorktreeContext) {
+  const clicked = { worktreePath, fileId: file.id };
+  if (event.shiftKey) {
+    const visibleFiles = [...files.querySelectorAll('.file-select')].map((fileButton) => ({
+      button: fileButton,
+      worktreePath: fileButton.dataset.worktreePath,
+      fileId: fileButton.dataset.fileId,
+    }));
+    const selection = fileSelection.getFileSelectionRange(visibleFiles, rangeAnchor, clicked);
+    rangeAnchor = selection.anchor;
+    rangeSelection = new Set(selection.files.map(({ worktreePath: path, fileId }) => fileSelectionKey(path, fileId)));
+  } else {
+    rangeAnchor = clicked;
+    rangeSelection = new Set([fileSelectionKey(worktreePath, file.id)]);
+  }
+
+  updateRangeSelectionStyles();
+  selectDiffFile(file, button, worktreePath, worktreeLabel, showWorktreeContext);
+}
+
+function fileSelectionKey(worktreePath, fileId) {
+  return JSON.stringify([worktreePath, fileId]);
+}
+
+function updateRangeSelectionStyles() {
+  for (const button of files.querySelectorAll('.file-select')) {
+    button.classList.toggle('range-selected', rangeSelection.has(fileSelectionKey(button.dataset.worktreePath, button.dataset.fileId)));
+  }
+}
+
+function reconcileRangeSelection() {
+  const buttons = [...files.querySelectorAll('.file-select')];
+  const visibleKeys = new Set(buttons.map(({ dataset }) => fileSelectionKey(dataset.worktreePath, dataset.fileId)));
+  rangeSelection = new Set([...rangeSelection].filter((key) => visibleKeys.has(key)));
+  if (rangeAnchor && !visibleKeys.has(fileSelectionKey(rangeAnchor.worktreePath, rangeAnchor.fileId))) {
+    rangeAnchor = undefined;
+  }
+  updateRangeSelectionStyles();
 }
 
 function pendingBranches() {
@@ -368,7 +412,7 @@ function incomingDescription(behind) {
 
 function updateGitButtons() {
   const checkboxes = [...files.querySelectorAll('.commit-file')];
-  checkedFiles = new Set(checkboxes.filter(({ checked }) => checked).map(fileSelectionKey));
+  checkedFiles = new Set(checkboxes.filter(({ checked }) => checked).map(({ dataset }) => fileSelectionKey(dataset.path, dataset.id)));
   const busy = writing || opening || manualFetch;
   const selected = checkedFiles.size;
   const members = activeView?.members ?? [];
@@ -439,6 +483,26 @@ function operationResult(result, success) {
 }
 
 files.addEventListener('change', updateGitButtons);
+files.addEventListener('keydown', (event) => {
+  if (event.key !== ' ' || event.altKey || event.ctrlKey || event.metaKey) return;
+  const button = event.target.closest('.file-select');
+  if (!button) return;
+
+  event.preventDefault();
+  if (event.repeat) return;
+  const key = fileSelectionKey(button.dataset.worktreePath, button.dataset.fileId);
+  if (!rangeSelection.has(key)) {
+    rangeSelection = new Set([key]);
+    rangeAnchor = { worktreePath: button.dataset.worktreePath, fileId: button.dataset.fileId };
+    updateRangeSelectionStyles();
+  }
+  const selectedButtons = [...files.querySelectorAll('.file-select.range-selected')];
+  const checkboxes = selectedButtons
+    .map((selectedButton) => selectedButton.closest('.file-row')?.querySelector('.commit-file'))
+    .filter(Boolean);
+  fileSelection.toggleCommitCheckboxes(checkboxes);
+  updateGitButtons();
+});
 selectAllFiles.addEventListener('change', () => {
   for (const checkbox of files.querySelectorAll('.commit-file:enabled')) checkbox.checked = selectAllFiles.checked;
   updateGitButtons();
@@ -597,6 +661,7 @@ function renderWorktree(result) {
     rows.append(row);
   }
   files.replaceChildren(rows);
+  reconcileRangeSelection();
   updateGitButtons();
   files.scrollTop = scrollTop;
   focusedButton?.focus({ preventScroll: true });
@@ -681,6 +746,7 @@ function renderWorktreeGroup(groupName, members) {
   }
 
   files.replaceChildren(rows);
+  reconcileRangeSelection();
   updateGitButtons();
   files.scrollTop = scrollTop;
   focusedButton?.focus({ preventScroll: true });

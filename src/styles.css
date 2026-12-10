@@ -297,6 +297,7 @@ input:focus-visible, select:focus-visible, button:focus-visible, summary:focus-v
 }
 
 .file-select:enabled:hover { background: #1e2a39; }
+.file-select.range-selected { background: #28394f; }
 .file-select[aria-pressed='true'] { border-left-color: var(--focus); background: #202f44; }
 .file-select:focus-visible { outline-offset: -3px; }
 .file-path { display: block; font: 13px var(--mono); overflow-wrap: anywhere; white-space: pre-wrap; }
