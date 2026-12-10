@@ -24,6 +24,18 @@
     </form>
   </dialog>
 
+  <dialog id="app-dialog" class="rename-dialog" aria-labelledby="app-dialog-title" aria-describedby="app-dialog-message app-dialog-detail">
+    <div class="app-dialog-content">
+      <h2 id="app-dialog-title"></h2>
+      <p id="app-dialog-message"></p>
+      <p id="app-dialog-detail" class="app-dialog-detail"></p>
+      <div class="rename-actions">
+        <button id="app-dialog-cancel" class="secondary-button" type="button">Cancelar</button>
+        <button id="app-dialog-accept" type="button">Aceptar</button>
+      </div>
+    </div>
+  </dialog>
+
   <dialog id="push-dialog" class="rename-dialog" aria-labelledby="push-title">
     <form id="push-branches-form">
       <h2 id="push-title">Elegir ramas para pushear</h2>

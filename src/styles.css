@@ -110,7 +110,9 @@ select {
 }
 
 .rename-dialog::backdrop { background: #0009; }
-.rename-dialog form { max-width: none; padding: 22px; }
+.rename-dialog form, .app-dialog-content { max-width: none; padding: 22px; }
+.app-dialog-content p { margin: 0; overflow-wrap: anywhere; }
+.app-dialog-content .app-dialog-detail { margin-top: 10px; white-space: pre-wrap; color: var(--muted); font-size: 13px; }
 .rename-dialog h2 { margin: 0 0 18px; font-size: 18px; }
 .rename-dialog input { width: 100%; }
 .rename-path, .rename-hint { margin: 9px 0 0; color: var(--muted); font: 12px/1.5 var(--mono); overflow-wrap: anywhere; }

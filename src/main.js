@@ -53,6 +53,28 @@ app.whenReady().then(async () => {
       event.senderFrame === window.webContents.mainFrame && event.senderFrame?.url === page;
   }
 
+  let nextDialogId = 0;
+  let pendingDialog;
+  function finishDialog(accepted = false) {
+    const request = pendingDialog;
+    pendingDialog = undefined;
+    request?.resolve(accepted);
+  }
+  window.on('closed', () => finishDialog());
+  window.webContents.on('render-process-gone', () => finishDialog());
+  ipcMain.on('app:dialog-response', (event, id, accepted) => {
+    if (isAppWindow(event) && pendingDialog?.id === id) finishDialog(accepted === true);
+  });
+
+  function showAppDialog(options) {
+    if (window.isDestroyed() || pendingDialog) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      const id = ++nextDialogId;
+      pendingDialog = { id, resolve };
+      window.webContents.send('app:dialog', { ...options, id });
+    });
+  }
+
   let activeSelection;
   let activeWorktrees = new Map();
   const savedWorktreesPath = join(app.getPath('userData'), 'saved-worktrees.json');
@@ -148,18 +170,16 @@ app.whenReady().then(async () => {
     if (!isAppWindow(event) || typeof path !== 'string') return { error: 'No se pudo quitar el repositorio guardado.' };
     if (!savedWorktrees.some((worktree) => worktree.path === path)) return { repositories: savedWorktrees };
 
-    const { response } = await dialog.showMessageBox(window, {
-      type: 'question',
+    const confirmed = await showAppDialog({
       title: 'Remover repositorio',
       message: '¿Quitar este repositorio de la lista?',
       detail: `${path}\n\nLa carpeta y sus archivos se conservarán.`,
-      buttons: ['Cancelar', 'Remover repositorio'],
-      defaultId: 0,
-      cancelId: 0,
-      noLink: true,
+      action: 'Remover repositorio',
+      confirm: true,
     });
-    if (response !== 1) return { canceled: true };
+    if (!confirmed) return { canceled: true };
 
+    const selection = activeSelection;
     const previous = savedWorktrees;
     const updated = removeSavedWorktree(savedWorktrees, path);
     if (updated.length === savedWorktrees.length) return { repositories: savedWorktrees };
@@ -170,6 +190,11 @@ app.whenReady().then(async () => {
     } catch {
       if (savedWorktrees === updated) savedWorktrees = previous;
       return { error: 'No se pudo guardar el cambio en la lista de repositorios.', repositories: savedWorktrees };
+    }
+    if (activeSelection === selection && selection?.type === 'worktree' && selection.worktrees[0]?.path === path) {
+      latestOpen += 1;
+      activeSelection = undefined;
+      activeWorktrees.clear();
     }
     return { repositories: savedWorktrees };
   });
@@ -305,8 +330,7 @@ app.whenReady().then(async () => {
   });
 
   function showFileError(message) {
-    if (window.isDestroyed()) return;
-    return dialog.showMessageBox(window, { type: 'error', message, buttons: ['Aceptar'] }).catch(() => {});
+    return showAppDialog({ title: 'No se pudo completar la acción', message, action: 'Aceptar' });
   }
 
   async function showInExplorer(path) {
@@ -325,17 +349,14 @@ app.whenReady().then(async () => {
     discarding = true;
     let result;
     try {
-      const answer = await dialog.showMessageBox(window, {
-        type: 'warning',
+      const confirmed = await showAppDialog({
         title: 'Descartar cambios',
         message: '¿Descartar los cambios de este archivo?',
         detail: `${file.path}\n\nSe restaurará la versión del último commit. Se perderán sus cambios preparados y pendientes.`,
-        buttons: ['Cancelar', 'Descartar cambios'],
-        defaultId: 0,
-        cancelId: 0,
-        noLink: true,
+        action: 'Descartar cambios',
+        confirm: true,
       });
-      if (answer.response !== 1 || session !== latestOpen) return;
+      if (!confirmed || session !== latestOpen) return;
 
       const current = await openWorktree(path);
       if (session !== latestOpen) return;

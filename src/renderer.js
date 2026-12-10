@@ -32,6 +32,36 @@ const renameName = document.querySelector('#rename-name');
 const renamePath = document.querySelector('#rename-path');
 const cancelRenameButton = document.querySelector('#cancel-rename');
 const saveRenameButton = document.querySelector('#save-rename');
+const appDialog = document.querySelector('#app-dialog');
+const appDialogTitle = document.querySelector('#app-dialog-title');
+const appDialogMessage = document.querySelector('#app-dialog-message');
+const appDialogDetail = document.querySelector('#app-dialog-detail');
+const appDialogCancel = document.querySelector('#app-dialog-cancel');
+const appDialogAccept = document.querySelector('#app-dialog-accept');
+let appDialogId;
+
+appDialogCancel.addEventListener('click', () => appDialog.close());
+appDialogAccept.addEventListener('click', () => appDialog.close('accept'));
+appDialog.addEventListener('close', () => {
+  window.visorgit.answerAppDialog(appDialogId, appDialog.returnValue === 'accept');
+});
+
+window.visorgit.onAppDialog(({ id, title, message, detail, action, confirm }) => {
+  if (appDialog.open) {
+    window.visorgit.answerAppDialog(id, false);
+    return;
+  }
+  appDialogId = id;
+  appDialog.returnValue = '';
+  appDialogTitle.textContent = title;
+  appDialogMessage.textContent = message;
+  appDialogDetail.textContent = detail ?? '';
+  appDialogDetail.hidden = !detail;
+  appDialogAccept.textContent = action;
+  appDialogCancel.hidden = !confirm;
+  appDialog.showModal();
+  (confirm ? appDialogCancel : appDialogAccept).focus();
+});
 
 let worktreeSession;
 let refreshQueue = Promise.resolve();
@@ -149,19 +179,23 @@ function selectedSavedWorktree() {
   return value ? { type: 'worktree', path: value } : undefined;
 }
 
-function prepareWorktreeOpen(messageText) {
+function resetWorktreeView() {
   worktreeSession = undefined;
   activeView = undefined;
-  opening = true;
-  updateSavedWorktreeButtons();
   showWorktreeError();
   branch.hidden = true;
   files.replaceChildren();
   checkedFiles.clear();
   for (const button of [fetchButton, commitButton, pushButton]) resetButtonFeedback(button);
   operationStatus.textContent = '';
-  updateGitButtons();
   resetDiff();
+  updateSavedWorktreeButtons();
+  updateGitButtons();
+}
+
+function prepareWorktreeOpen(messageText) {
+  opening = true;
+  resetWorktreeView();
   message.textContent = messageText;
   message.hidden = false;
 }
@@ -208,11 +242,18 @@ removeSavedButton.addEventListener('click', async () => {
   const selection = selectedSavedWorktree();
   if (selection?.type !== 'worktree') return;
   const { path } = selection;
+  const session = worktreeSession;
   removeSavedButton.disabled = true;
   try {
     const result = await window.visorgit.removeSavedWorktree(path);
     if (result.canceled) return;
     showWorktreeError(result.error);
+    if (!result.error && worktreeSession === session && savedRepositories.value === path) {
+      resetWorktreeView();
+      commitMessage.value = '';
+      message.hidden = true;
+      if (localStorage.getItem(lastRepositoryKey) === path) localStorage.removeItem(lastRepositoryKey);
+    }
     if (result.repositories) renderSavedWorktrees(result.repositories);
   } catch {
     showWorktreeError('No se pudo eliminar el repositorio de la lista.');
