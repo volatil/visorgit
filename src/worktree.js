@@ -12,6 +12,22 @@ if (process.env.LOCALAPPDATA) {
   wslLaunchers.push(join(process.env.LOCALAPPDATA, 'Microsoft', 'WindowsApps', 'wsl.exe'));
 }
 
+function normalizeWorktreePath(value) {
+  if (typeof value !== 'string' || value.includes('\0')) return undefined;
+
+  let path = value.trim().replace(/\\/g, '/');
+  const unc = /^\/{2,}(wsl\.localhost|wsl\$)\/([^/]+)(?:\/(.*))?$/i.exec(path);
+  if (unc) {
+    if (unc[2].toLowerCase() !== distribution.toLowerCase()) return undefined;
+    path = `/${unc[3] ?? ''}`;
+  } else if (path.startsWith('//')) {
+    return undefined;
+  }
+
+  if (!path.startsWith('/')) return undefined;
+  return path.replace(/\/{2,}/g, '/').replace(/\/+$/, '') || '/';
+}
+
 async function runInWsl(args, acceptChanges = false) {
   const command = ['-d', distribution, '--exec', 'env', 'LC_ALL=C', ...args];
   const options = {
@@ -69,21 +85,22 @@ function diffViews(file) {
 }
 
 async function openWorktree(path) {
-  if (typeof path !== 'string' || !path.startsWith('/') || path.includes('\0')) {
-    return { error: 'Ingresa una ruta absoluta de Ubuntu WSL, como /home/usuario/proyecto.' };
+  path = normalizeWorktreePath(path);
+  if (!path) {
+    return { error: 'Ingresa una ruta POSIX de Ubuntu WSL o una ruta de red de Ubuntu.' };
   }
 
   let location;
   try {
     location = await git(path, ['rev-parse', '--is-inside-work-tree', '--show-prefix']);
   } catch (error) {
-    if (error.code === 'ENOENT') return { error: 'El visor no pudo iniciar wsl.exe.' };
-    if (error.killed) return { error: 'WSL tardó demasiado en responder.' };
-    return { error: 'No se pudo acceder a la ruta con Git en Ubuntu WSL.' };
+    if (error.code === 'ENOENT') return { error: 'El visor no pudo iniciar wsl.exe.', normalizedPath: path };
+    if (error.killed) return { error: 'WSL tardó demasiado en responder.', normalizedPath: path };
+    return { error: 'No se pudo acceder a la ruta con Git en Ubuntu WSL.', normalizedPath: path };
   }
 
   if (location.toString('utf8') !== 'true\n\n') {
-    return { error: 'Ingresa la ruta de la raíz del árbol de trabajo Git.' };
+    return { error: 'Ingresa la ruta de la raíz del árbol de trabajo Git.', normalizedPath: path };
   }
 
   try {
@@ -92,8 +109,8 @@ async function openWorktree(path) {
     for (const file of status.files) file.views = diffViews(file);
     return { path, ...status };
   } catch (error) {
-    if (error.killed) return { error: 'Git tardó demasiado en leer los cambios.' };
-    return { error: 'No se pudo leer el estado de Git en este árbol de trabajo.' };
+    if (error.killed) return { error: 'Git tardó demasiado en leer los cambios.', normalizedPath: path };
+    return { error: 'No se pudo leer el estado de Git en este árbol de trabajo.', normalizedPath: path };
   }
 }
 
@@ -179,4 +196,4 @@ async function discardChanges(worktree, file) {
   }
 }
 
-module.exports = { openWorktree, readDiff, canDiscard, discardChanges, absoluteFilePath, openInCode, windowsPath };
+module.exports = { openWorktree, readDiff, canDiscard, discardChanges, absoluteFilePath, openInCode, windowsPath, normalizeWorktreePath };

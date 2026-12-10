@@ -7,10 +7,14 @@ const count = document.querySelector('#count');
 const message = document.querySelector('#message');
 const errorMessage = document.querySelector('#error');
 const files = document.querySelector('#files');
+const savedRepositories = document.querySelector('#saved-repos');
+const openSavedButton = document.querySelector('#open-saved');
+const removeSavedButton = document.querySelector('#remove-saved');
 
 let worktreeSession;
 let refreshing = false;
 let refreshAgain = false;
+let savedRepositoriesRevision = 0;
 
 const changes = {
   A: 'Agregado',
@@ -20,6 +24,56 @@ const changes = {
   R: 'Renombrado',
   T: 'Cambio de tipo',
 };
+
+function renderSavedWorktrees(repositories, selectedPath = pathInput.value) {
+  savedRepositoriesRevision += 1;
+  savedRepositories.replaceChildren();
+  const placeholder = document.createElement('option');
+  placeholder.value = '';
+  placeholder.textContent = repositories.length ? 'Selecciona un repositorio guardado' : 'Todavía no hay repositorios guardados';
+  savedRepositories.append(placeholder);
+
+  for (const path of repositories) {
+    const option = document.createElement('option');
+    option.value = path;
+    const name = path.split('/').filter(Boolean).at(-1) || path;
+    option.textContent = `${name} · ${path}`;
+    savedRepositories.append(option);
+  }
+
+  savedRepositories.disabled = !repositories.length;
+  savedRepositories.value = repositories.includes(selectedPath) ? selectedPath : '';
+  openSavedButton.disabled = !savedRepositories.value;
+  removeSavedButton.disabled = !savedRepositories.value;
+}
+
+savedRepositories.addEventListener('change', () => {
+  openSavedButton.disabled = !savedRepositories.value;
+  removeSavedButton.disabled = !savedRepositories.value;
+});
+
+openSavedButton.addEventListener('click', () => {
+  if (!savedRepositories.value || openButton.disabled) return;
+  pathInput.value = savedRepositories.value;
+  form.requestSubmit();
+});
+
+removeSavedButton.addEventListener('click', async () => {
+  const path = savedRepositories.value;
+  if (!path) return;
+  removeSavedButton.disabled = true;
+  try {
+    const result = await window.visorgit.removeSavedWorktree(path);
+    if (result.error) {
+      showWorktreeError(result.error);
+    } else {
+      showWorktreeError();
+    }
+    renderSavedWorktrees(result.repositories, path);
+  } catch {
+    showWorktreeError('No se pudo quitar el repositorio guardado.');
+  }
+});
 
 function renderFile(file) {
   const row = document.createElement('li');
@@ -106,10 +160,13 @@ form.addEventListener('submit', async (event) => {
 
   try {
     const result = await window.visorgit.openWorktree(path);
+    pathInput.value = result.path ?? result.normalizedPath ?? path;
     if (result.error) showWorktreeError(result.error);
     else {
       worktreeSession = Symbol();
       renderWorktree(result);
+      if (result.saveError) showWorktreeError(result.saveError);
+      renderSavedWorktrees(await window.visorgit.getSavedWorktrees(), result.path);
     }
   } catch {
     showWorktreeError('No se pudo abrir el árbol de trabajo.');
@@ -150,6 +207,11 @@ async function refreshWorktree() {
 
 window.addEventListener('focus', refreshWorktree);
 window.visorgit.onWorktreeChanged(refreshWorktree);
+window.visorgit.onWorktreeSaved(({ repositories, path }) => renderSavedWorktrees(repositories, path));
+const initialSavedRepositoriesRevision = savedRepositoriesRevision;
+window.visorgit.getSavedWorktrees().then((repositories) => {
+  if (savedRepositoriesRevision === initialSavedRepositoriesRevision) renderSavedWorktrees(repositories);
+});
 
 files.addEventListener('contextmenu', (event) => {
   const row = event.target.closest('.file-select');

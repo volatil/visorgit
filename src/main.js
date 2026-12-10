@@ -3,6 +3,7 @@ const { stat } = require('node:fs/promises');
 const { join, posix } = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { openWorktree, readDiff, canDiscard, discardChanges, absoluteFilePath, openInCode, windowsPath } = require('./worktree');
+const { addSavedWorktree, loadSavedWorktrees, removeSavedWorktree, saveWorktrees } = require('./saved-worktrees');
 
 const page = 'visorgit://app/index.html';
 const assets = new Map(['index.html', 'renderer.js', 'diff-view.js', 'styles.css'].map((name) => [
@@ -14,7 +15,7 @@ protocol.registerSchemesAsPrivileged([
   { scheme: 'visorgit', privileges: { standard: true, secure: true } },
 ]);
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   protocol.handle('visorgit', ({ url }) => {
     const asset = assets.get(url);
     return asset ? net.fetch(asset) : new Response(null, { status: 404 });
@@ -45,6 +46,16 @@ app.whenReady().then(() => {
   }
 
   let worktree;
+  const savedWorktreesPath = join(app.getPath('userData'), 'saved-worktrees.json');
+  let savedWorktrees = await loadSavedWorktrees(savedWorktreesPath);
+  let savedWorktreesWrite = Promise.resolve();
+
+  function persistSavedWorktrees() {
+    const snapshot = savedWorktrees;
+    savedWorktreesWrite = savedWorktreesWrite.catch(() => {}).then(() => saveWorktrees(savedWorktreesPath, snapshot));
+    return savedWorktreesWrite;
+  }
+
   let latestOpen = 0;
   let discarding = false;
   ipcMain.handle('worktree:open', async (event, path) => {
@@ -53,9 +64,41 @@ app.whenReady().then(() => {
     }
     const request = ++latestOpen;
     worktree = undefined;
-    const result = await openWorktree(path);
-    if (request === latestOpen && !result.error) worktree = result;
+    let result = await openWorktree(path);
+    if (request === latestOpen && !result.error) {
+      worktree = result;
+      savedWorktrees = addSavedWorktree(savedWorktrees, result.path);
+      try {
+        await persistSavedWorktrees();
+      } catch {
+        result = { ...result, saveError: 'El repositorio se abrió, pero no se pudo guardar en la lista.' };
+      }
+      if (request === latestOpen && !window.isDestroyed()) {
+        window.webContents.send('worktree:saved', { path: result.path, repositories: savedWorktrees });
+      }
+    }
     return result;
+  });
+
+  ipcMain.handle('worktree:get-saved', (event) => {
+    if (!isAppWindow(event)) return [];
+    return savedWorktrees;
+  });
+
+  ipcMain.handle('worktree:remove-saved', async (event, path) => {
+    if (!isAppWindow(event) || typeof path !== 'string') return { error: 'No se pudo quitar el repositorio guardado.' };
+    const previous = savedWorktrees;
+    const updated = removeSavedWorktree(savedWorktrees, path);
+    if (updated.length === savedWorktrees.length) return { repositories: savedWorktrees };
+
+    savedWorktrees = updated;
+    try {
+      await persistSavedWorktrees();
+    } catch {
+      if (savedWorktrees === updated) savedWorktrees = previous;
+      return { error: 'No se pudo guardar el cambio en la lista de repositorios.', repositories: savedWorktrees };
+    }
+    return { repositories: savedWorktrees };
   });
 
   ipcMain.handle('worktree:refresh', async (event) => {

@@ -38,6 +38,24 @@ h1 {
 
 form { max-width: 800px; }
 
+.saved-repositories { max-width: 1000px; margin-top: 14px; }
+.saved-controls { display: flex; flex-wrap: wrap; gap: 8px; }
+
+select {
+  flex: 1;
+  min-width: 180px;
+  min-height: 38px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #10151c;
+  color: inherit;
+  font: 12px var(--mono);
+}
+
+.secondary-button { background: var(--raised); border-color: var(--border); color: var(--text); }
+.secondary-button:enabled:hover { background: #35445a; }
+
 label {
   display: block;
   margin-bottom: 6px;
@@ -83,7 +101,7 @@ button:disabled {
   cursor: wait;
 }
 
-input:focus-visible, button:focus-visible {
+input:focus-visible, select:focus-visible, button:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
