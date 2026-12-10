@@ -1,3 +1,4 @@
+const { createHash } = require('node:crypto');
 const { diffChars } = require('diff');
 
 function alternateChanges(lines) {
@@ -35,7 +36,7 @@ function alternateChanges(lines) {
   return ordered;
 }
 
-function parseDiff(stdout) {
+function parseDiff(stdout, fingerprintOnly = false) {
   const hunks = [];
   let hunk;
   let before;
@@ -67,8 +68,10 @@ function parseDiff(stdout) {
     else if (prefix === '\\' && hunk.lines.length) hunk.lines.at(-1).noNewline = true;
   }
 
+  const fingerprint = createHash('sha256').update(JSON.stringify({ hunks, binary })).digest('hex');
+  if (fingerprintOnly) return { fingerprint };
   for (const section of hunks) section.lines = alternateChanges(section.lines);
-  return { hunks, binary };
+  return { hunks, binary, fingerprint };
 }
 
 module.exports = { parseDiff };

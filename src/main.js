@@ -56,11 +56,22 @@ app.whenReady().then(() => {
     return result;
   });
 
-  ipcMain.handle('worktree:diff', (event, fileIndex, view) => {
-    if (!isAppWindow(event) || !worktree || !Number.isSafeInteger(fileIndex)) {
+  ipcMain.handle('worktree:refresh', async (event) => {
+    if (!isAppWindow(event) || !worktree) {
+      return { error: 'No se pudo actualizar el árbol de trabajo.' };
+    }
+    const active = worktree;
+    const result = await openWorktree(active.path);
+    if (worktree === active && !result.error) worktree = result;
+    return result;
+  });
+
+  ipcMain.handle('worktree:diff', (event, fileId, view, fingerprintOnly) => {
+    if (!isAppWindow(event) || !worktree || typeof fileId !== 'string') {
       return { error: 'No se pudo abrir el diff desde esta ventana.' };
     }
-    return readDiff(worktree.path, worktree.files[fileIndex], view);
+    const file = worktree.files.find(({ id }) => id === fileId);
+    return readDiff(worktree.path, file, view, fingerprintOnly === true);
   });
 
   return window.loadURL(page);

@@ -8,6 +8,10 @@ const message = document.querySelector('#message');
 const errorMessage = document.querySelector('#error');
 const files = document.querySelector('#files');
 
+let worktreeSession;
+let refreshing = false;
+let refreshAgain = false;
+
 const changes = {
   A: 'Agregado',
   C: 'Copiado',
@@ -17,13 +21,14 @@ const changes = {
   T: 'Cambio de tipo',
 };
 
-function renderFile(file, index) {
+function renderFile(file) {
   const row = document.createElement('li');
   const select = document.createElement('button');
   select.type = 'button';
   select.className = 'file-select';
+  select.dataset.fileId = file.id;
   select.setAttribute('aria-pressed', 'false');
-  select.addEventListener('click', () => selectDiffFile(file, index, select));
+  select.addEventListener('click', () => selectDiffFile(file, select));
   const path = document.createElement('bdi');
   path.className = 'file-path';
   path.textContent = file.path;
@@ -50,14 +55,13 @@ function renderFile(file, index) {
   return row;
 }
 
-function renderWorktree(result) {
-  if (result.error) {
-    message.hidden = true;
-    errorMessage.hidden = false;
-    errorMessage.textContent = result.error;
-    return;
-  }
+function showWorktreeError(error = '') {
+  errorMessage.textContent = error;
+  errorMessage.hidden = !error;
+}
 
+function renderWorktree(result) {
+  showWorktreeError();
   branchName.textContent = result.branch ?? `HEAD separado · ${result.head.slice(0, 7)}`;
   branch.hidden = false;
   count.textContent = result.files.length;
@@ -66,8 +70,22 @@ function renderWorktree(result) {
   message.textContent = 'El árbol de trabajo está limpio.';
 
   const rows = document.createDocumentFragment();
-  result.files.forEach((file, index) => rows.append(renderFile(file, index)));
+  const focusedId = document.activeElement?.dataset.fileId;
+  const scrollTop = files.scrollTop;
+  let focusedButton;
+  let retained;
+  for (const file of result.files) {
+    const row = renderFile(file);
+    const button = row.firstElementChild;
+    if (file.id === focusedId) focusedButton = button;
+    if (file.id === diffSelection?.file.id) retained = { file, button };
+    rows.append(row);
+  }
   files.replaceChildren(rows);
+  files.scrollTop = scrollTop;
+  focusedButton?.focus({ preventScroll: true });
+  if (retained) retainDiffFile(retained.file, retained.button);
+  else if (diffSelection) resetDiff();
 }
 
 form.addEventListener('submit', async (event) => {
@@ -75,10 +93,10 @@ form.addEventListener('submit', async (event) => {
   if (openButton.disabled) return;
 
   const path = pathInput.value;
+  worktreeSession = undefined;
   pathInput.readOnly = true;
   openButton.disabled = true;
-  errorMessage.hidden = true;
-  errorMessage.textContent = '';
+  showWorktreeError();
   branch.hidden = true;
   count.hidden = true;
   files.replaceChildren();
@@ -87,11 +105,47 @@ form.addEventListener('submit', async (event) => {
   message.hidden = false;
 
   try {
-    renderWorktree(await window.visorgit.openWorktree(path));
+    const result = await window.visorgit.openWorktree(path);
+    if (result.error) showWorktreeError(result.error);
+    else {
+      worktreeSession = Symbol();
+      renderWorktree(result);
+    }
   } catch {
-    renderWorktree({ error: 'No se pudo abrir el árbol de trabajo.' });
+    showWorktreeError('No se pudo abrir el árbol de trabajo.');
   } finally {
+    if (!worktreeSession) message.hidden = true;
     pathInput.readOnly = false;
     openButton.disabled = false;
   }
 });
+
+async function refreshWorktree() {
+  if (!worktreeSession) return;
+  if (refreshing) {
+    refreshAgain = true;
+    return;
+  }
+
+  const session = worktreeSession;
+  refreshing = true;
+  try {
+    const result = await window.visorgit.refreshWorktree();
+    if (worktreeSession !== session) return;
+    if (result.error) showWorktreeError(result.error);
+    else {
+      renderWorktree(result);
+      void checkVisibleDiff();
+    }
+  } catch {
+    if (worktreeSession === session) showWorktreeError('No se pudo actualizar el árbol de trabajo.');
+  } finally {
+    refreshing = false;
+    if (refreshAgain) {
+      refreshAgain = false;
+      void refreshWorktree();
+    }
+  }
+}
+
+window.addEventListener('focus', refreshWorktree);

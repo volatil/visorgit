@@ -44,8 +44,8 @@ test('usa el destino del renombre y une la eliminación preparada con la recreac
   );
 
   assert.deepEqual(files, [
-    { path: 'destino nuevo.txt', originalPath: '? origen.txt', indexStatus: 'R', worktreeStatus: null, untracked: false, conflict: false },
-    { path: 'recreado.txt', indexStatus: 'D', worktreeStatus: null, untracked: true, conflict: false },
+    { id: 'ZGVzdGlubyBudWV2by50eHQ=', path: 'destino nuevo.txt', originalPath: '? origen.txt', indexStatus: 'R', worktreeStatus: null, untracked: false, conflict: false },
+    { id: 'cmVjcmVhZG8udHh0', path: 'recreado.txt', indexStatus: 'D', worktreeStatus: null, untracked: true, conflict: false },
   ]);
 });
 
@@ -55,8 +55,20 @@ test('conserva el código de conflicto y el identificador de HEAD separado', () 
   assert.equal(result.branch, null);
   assert.equal(result.head, oid);
   assert.deepEqual(result.files, [
-    { path: 'conflicto.txt', indexStatus: 'U', worktreeStatus: 'U', untracked: false, conflict: true },
+    { id: 'Y29uZmxpY3RvLnR4dA==', path: 'conflicto.txt', indexStatus: 'U', worktreeStatus: 'U', untracked: false, conflict: true },
   ]);
+});
+
+test('identifica una ruta por sus bytes aunque cambien su estado y su posición', () => {
+  const first = parse(...headers, `1 .M ${tracked} café.txt`);
+  const second = parse(...headers, `1 .M ${tracked} a.txt`, `1 M. ${tracked} café.txt`);
+  assert.equal(first.files[0].id, second.files[1].id);
+
+  const { files } = parseStatus(Buffer.concat([
+    Buffer.from(`${headers.join('\0')}\0? `), Buffer.from([0xfe, 0, 0x3f, 0x20, 0xff, 0]),
+  ]));
+  assert.equal(files[0].path, files[1].path);
+  assert.notEqual(files[0].id, files[1].id);
 });
 
 test('lee un repositorio limpio con o sin primer commit', () => {

@@ -40,6 +40,7 @@ function parseStatus(stdout) {
     }
 
     const file = files.get(path) ?? {
+      id: Buffer.from(path, 'latin1').toString('base64'),
       path: decode(path),
       indexStatus: null,
       worktreeStatus: null,

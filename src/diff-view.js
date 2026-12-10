@@ -1,6 +1,9 @@
 const details = document.querySelector('#details');
 const diffPath = document.querySelector('#diff-path');
 const diffTabs = document.querySelector('#diff-tabs');
+const diffNotice = document.querySelector('#diff-notice');
+const diffNoticeText = document.querySelector('#diff-notice-text');
+const reloadDiffButton = document.querySelector('#reload-diff');
 const diffPanel = document.querySelector('#diff-panel');
 const diffMessage = document.querySelector('#diff-message');
 const diffContent = document.querySelector('#diff-content');
@@ -13,16 +16,22 @@ const viewLabels = {
   conflict: 'Conflicto',
 };
 
-let selectedFileButton;
-let latestDiff = 0;
+let diffSelection;
+
+function showDiffNotice(text = '') {
+  diffNotice.hidden = !text;
+  diffNoticeText.textContent = text;
+}
 
 function resetDiff() {
-  latestDiff += 1;
   details.hidden = true;
-  selectedFileButton?.setAttribute('aria-pressed', 'false');
-  selectedFileButton = undefined;
+  diffSelection?.button.setAttribute('aria-pressed', 'false');
+  diffSelection = undefined;
+  showDiffNotice();
+  diffPath.textContent = '';
   diffTabs.replaceChildren();
   diffLines.replaceChildren();
+  diffPanel.removeAttribute('aria-busy');
 }
 
 function renderDiffLine(line) {
@@ -66,7 +75,10 @@ function renderDiff(result) {
   diffMessage.classList.toggle('error', Boolean(result.error));
   diffMessage.hidden = !diffMessage.textContent;
   diffContent.hidden = !result.hunks;
-  if (!result.hunks) return;
+  if (!result.hunks) {
+    diffLines.replaceChildren();
+    return;
+  }
 
   const rows = document.createDocumentFragment();
   for (const hunk of result.hunks) {
@@ -81,60 +93,125 @@ function renderDiff(result) {
   diffLines.replaceChildren(rows);
 }
 
-async function loadDiff(index, view, tab) {
-  const request = ++latestDiff;
-  for (const button of diffTabs.children) {
-    button.setAttribute('aria-selected', String(button === tab));
-    button.tabIndex = button === tab ? 0 : -1;
-  }
-
-  diffLines.replaceChildren();
-  diffPanel.scrollTo(0, 0);
-  diffPanel.setAttribute('aria-busy', 'true');
-  renderDiff({ message: 'Leyendo diff…' });
-  let result;
+async function requestDiff(file, view, fingerprintOnly = false) {
   try {
-    result = await window.visorgit.readDiff(index, view);
+    return await window.visorgit.readDiff(file.id, view, fingerprintOnly);
   } catch {
-    result = { error: 'No se pudo leer el diff de este archivo.' };
+    return { error: 'No se pudo leer el diff de este archivo.' };
   }
-  if (request !== latestDiff) return;
-  diffPanel.setAttribute('aria-busy', 'false');
-  renderDiff(result);
 }
 
-function selectDiffFile(file, index, button) {
-  selectedFileButton?.setAttribute('aria-pressed', 'false');
-  selectedFileButton = button;
-  button.setAttribute('aria-pressed', 'true');
-  diffPath.textContent = file.path;
-  details.hidden = false;
+function renderDiffTabs() {
+  const { file, view } = diffSelection;
+  const views = Object.keys(viewLabels).filter((kind) => kind === view || file.views.includes(kind));
+  const tabViews = views.length > 1 ? views : [];
+  diffTabs.hidden = !tabViews.length;
 
-  const multiple = file.views.length > 1;
-  diffTabs.hidden = !multiple;
-  diffTabs.replaceChildren();
-  if (multiple) {
-    diffPanel.setAttribute('role', 'tabpanel');
-    for (const view of file.views) {
+  if (tabViews.join() !== [...diffTabs.children].map((tab) => tab.dataset.view).join()) {
+    diffTabs.replaceChildren();
+    for (const kind of tabViews) {
       const tab = document.createElement('button');
       tab.type = 'button';
-      tab.id = `diff-tab-${view}`;
-      tab.textContent = viewLabels[view];
+      tab.dataset.view = kind;
+      tab.id = `diff-tab-${kind}`;
+      tab.textContent = viewLabels[kind];
       tab.setAttribute('role', 'tab');
       tab.setAttribute('aria-controls', 'diff-panel');
       tab.addEventListener('click', () => {
-        diffPanel.setAttribute('aria-labelledby', tab.id);
-        loadDiff(index, view, tab);
+        if (kind !== diffSelection.view) loadDiff(kind);
       });
       diffTabs.append(tab);
     }
-    diffTabs.firstElementChild.click();
+  }
+
+  if (tabViews.length) {
+    diffPanel.setAttribute('role', 'tabpanel');
+    diffPanel.setAttribute('aria-labelledby', `diff-tab-${view}`);
+    for (const tab of diffTabs.children) {
+      const selected = tab.dataset.view === view;
+      tab.setAttribute('aria-selected', String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+    }
   } else {
     diffPanel.removeAttribute('role');
     diffPanel.removeAttribute('aria-labelledby');
-    loadDiff(index, file.views[0]);
   }
 }
+
+function loadDiff(view, keepVisible = false) {
+  const selected = diffSelection;
+  const reading = {};
+  selected.reading = reading;
+  if (!keepVisible) {
+    selected.view = view;
+    selected.fingerprint = undefined;
+    renderDiffTabs();
+    showDiffNotice();
+    diffPanel.scrollTo(0, 0);
+    renderDiff({ message: 'Leyendo diff…' });
+  }
+  reloadDiffButton.disabled = true;
+  diffPanel.setAttribute('aria-busy', 'true');
+
+  reading.done = requestDiff(selected.file, view).then((result) => {
+    if (diffSelection !== selected || selected.reading !== reading) return;
+    diffPanel.setAttribute('aria-busy', 'false');
+    reloadDiffButton.disabled = false;
+    if (result.error && keepVisible) {
+      showDiffNotice('No se pudo recargar el diff. Puedes volver a intentarlo.');
+      return;
+    }
+    selected.view = view;
+    selected.fingerprint = result.fingerprint;
+    renderDiffTabs();
+    showDiffNotice();
+    renderDiff(result);
+  });
+}
+
+function selectDiffFile(file, button) {
+  if (diffSelection?.file.id === file.id) return;
+  diffSelection?.button.setAttribute('aria-pressed', 'false');
+  diffSelection = { file, button };
+  button.setAttribute('aria-pressed', 'true');
+  diffPath.textContent = file.path;
+  details.hidden = false;
+  loadDiff(file.views[0]);
+}
+
+function retainDiffFile(file, button) {
+  diffSelection.file = file;
+  diffSelection.button = button;
+  button.setAttribute('aria-pressed', 'true');
+  renderDiffTabs();
+}
+
+async function checkVisibleDiff() {
+  const selected = diffSelection;
+  if (!selected) return;
+
+  const { reading } = selected;
+  await reading.done;
+  if (diffSelection !== selected || selected.reading !== reading) return;
+
+  const { file, view, fingerprint } = selected;
+  if (!file.views.includes(view)) {
+    showDiffNotice('Cambió el estado de este archivo. Recarga el diff para ver el estado actual.');
+    return;
+  }
+
+  const result = await requestDiff(file, view, true);
+  if (diffSelection !== selected || selected.file !== file || selected.reading !== reading) return;
+
+  if (result.error) showDiffNotice('No se pudo comprobar si el diff cambió.');
+  else if (result.fingerprint !== fingerprint) showDiffNotice('El diff cambió desde que lo abriste.');
+  else showDiffNotice();
+}
+
+reloadDiffButton.addEventListener('click', () => {
+  const { file, view } = diffSelection;
+  loadDiff(file.views.includes(view) ? view : file.views[0], true);
+});
 
 diffTabs.addEventListener('keydown', (event) => {
   const tabs = [...diffTabs.children];

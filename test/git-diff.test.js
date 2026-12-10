@@ -40,5 +40,15 @@ test('numera los archivos nuevos desde 1 y conserva espacios y la falta de salto
 test('reinicia la numeración en cada hunk y detecta el aviso de archivo binario', () => {
   const { hunks } = parse('@@ -3 +12 @@', '-antes', '+después', '@@ -50 +60 @@', '-a', '+b');
   assert.deepEqual(hunks.map(({ lines }) => [lines[0].before, lines[1].after]), [[3, 12], [50, 60]]);
-  assert.deepEqual(parse('Binary files a/a.png and b/a.png differ'), { hunks: [], binary: true });
+  const binary = parse('Binary files a/a.png and b/a.png differ');
+  assert.deepEqual(binary.hunks, []);
+  assert.equal(binary.binary, true);
+});
+
+test('compara el contenido visible del diff sin calcular el resaltado', () => {
+  const output = Buffer.from('index 111..222 100644\n@@ -1 +1 @@\n-antes\n+después\n');
+  const { fingerprint } = parseDiff(output);
+  assert.deepEqual(parseDiff(output, true), { fingerprint });
+  assert.equal(parse('index 333..444 100644', '@@ -1 +1 @@', '-antes', '+después').fingerprint, fingerprint);
+  assert.notEqual(parse('@@ -1 +1 @@', '-antes', '+otro').fingerprint, fingerprint);
 });

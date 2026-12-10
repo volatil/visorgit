@@ -77,11 +77,11 @@ async function openWorktree(path) {
   }
 }
 
-async function readDiff(path, file, view) {
+async function readDiff(path, file, view, fingerprintOnly) {
   if (!file?.views.includes(view)) return { error: 'El estado seleccionado ya no está disponible.' };
   if (file.unsupportedPath) return { error: 'La ruta del archivo no se puede representar en UTF-8.' };
   if (view === 'untracked' && file.path.endsWith('/')) {
-    return { message: 'Git muestra esta carpeta como una sola entrada sin seguimiento.' };
+    return { fingerprint: 'folder', message: 'Git muestra esta carpeta como una sola entrada sin seguimiento.' };
   }
 
   const args = ['diff', '--patch', '--no-color', '--no-ext-diff', '--no-textconv', '--unified=3', '--submodule=short'];
@@ -98,10 +98,11 @@ async function readDiff(path, file, view) {
   }
 
   try {
-    const { hunks, binary } = parseDiff(await git(path, args, untracked));
-    if (hunks.length) return { hunks };
-    if (binary) return { message: 'Archivo binario. Git no ofrece un diff de texto.' };
-    return { message: untracked ? 'El archivo nuevo está vacío.' : 'Git no devolvió cambios de texto para este estado.' };
+    const { hunks, binary, fingerprint } = parseDiff(await git(path, args, untracked), fingerprintOnly);
+    if (fingerprintOnly) return { fingerprint };
+    if (hunks.length) return { hunks, fingerprint };
+    if (binary) return { fingerprint, message: 'Archivo binario. Git no ofrece un diff de texto.' };
+    return { fingerprint, message: untracked ? 'El archivo nuevo está vacío.' : 'Git no devolvió cambios de texto para este estado.' };
   } catch (error) {
     if (error.killed) return { error: 'Git tardó demasiado en leer el diff.' };
     return { error: 'No se pudo leer el diff de este archivo.' };
