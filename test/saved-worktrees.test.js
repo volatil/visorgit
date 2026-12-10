@@ -5,10 +5,13 @@ const { join } = require('node:path');
 const { test } = require('node:test');
 const {
   addSavedWorktree,
+  findSavedWorktreeGroup,
+  groupSavedWorktrees,
   loadSavedWorktrees,
   normalizeSavedWorktrees,
   removeSavedWorktree,
   renameSavedWorktree,
+  readSavedWorktreeGroup,
   saveWorktrees,
 } = require('../src/saved-worktrees');
 
@@ -21,6 +24,46 @@ test('normaliza rutas guardadas antiguas y registros con nombre', () => {
   ]), [
     { path: '/home/paulo/repo/tag_navidad', name: null },
     { path: '/home/paulo/otro/tag_navidad', name: 'Buscalibre' },
+  ]);
+});
+
+test('agrupa las rutas por nombre final y solo permite abrir grupos con varios worktrees', () => {
+  const worktrees = normalizeSavedWorktrees([
+    '/home/paulo/frontend/tag_navidad',
+    '/home/paulo/frontend/consultas_generales',
+    '/home/paulo/frontend/reforestacion',
+    '/home/paulo/bladmin/tag_navidad',
+    '/home/paulo/buscalibre/consultas_generales',
+    '/mnt/c/Users/paulo/Proyectos/tag_navidad',
+    '/mnt/c/Users/paulo/Proyectos/buscalibre-testing-unitario',
+  ]);
+
+  assert.deepEqual(groupSavedWorktrees(worktrees).map(({ name, members }) => [name, members.length]), [
+    ['tag_navidad', 3],
+    ['consultas_generales', 2],
+    ['reforestacion', 1],
+    ['buscalibre-testing-unitario', 1],
+  ]);
+  assert.deepEqual(findSavedWorktreeGroup(worktrees, 'tag_navidad'), [worktrees[0], worktrees[3], worktrees[5]]);
+  assert.deepEqual(findSavedWorktreeGroup(worktrees, 'consultas_generales'), [worktrees[1], worktrees[4]]);
+  assert.equal(findSavedWorktreeGroup(worktrees, 'reforestacion'), undefined);
+  assert.equal(findSavedWorktreeGroup(worktrees, 'buscalibre-testing-unitario'), undefined);
+  assert.equal(findSavedWorktreeGroup(worktrees, 'TAG_NAVIDAD'), undefined);
+});
+
+test('lee todos los miembros y conserva errores individuales del grupo', async () => {
+  const worktrees = normalizeSavedWorktrees([
+    { path: '/home/paulo/frontend/tag_navidad', name: 'Frontend' },
+    '/home/paulo/bladmin/tag_navidad',
+  ]);
+  const members = await readSavedWorktreeGroup(worktrees, async (path) => {
+    if (path.includes('bladmin')) return { error: 'No hay acceso.' };
+    return { path, branch: 'feature', head: 'abc', files: [] };
+  });
+
+  assert.deepEqual(members, [
+    { path: '/home/paulo/frontend/tag_navidad', name: 'Frontend', branch: 'feature', head: 'abc', files: [] },
+    { path: '/home/paulo/bladmin/tag_navidad', name: null, error: 'No hay acceso.' },
   ]);
 });
 

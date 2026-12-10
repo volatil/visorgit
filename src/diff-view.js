@@ -93,9 +93,9 @@ function renderDiff(result) {
   diffLines.replaceChildren(rows);
 }
 
-async function requestDiff(file, view, fingerprintOnly = false) {
+async function requestDiff(worktreePath, file, view, fingerprintOnly = false) {
   try {
-    return await window.visorgit.readDiff(file.id, view, fingerprintOnly);
+    return await window.visorgit.readDiff(worktreePath, file.id, view, fingerprintOnly);
   } catch {
     return { error: 'No se pudo leer el diff de este archivo.' };
   }
@@ -153,7 +153,7 @@ function loadDiff(view, keepVisible = false) {
   reloadDiffButton.disabled = true;
   diffPanel.setAttribute('aria-busy', 'true');
 
-  reading.done = requestDiff(selected.file, view).then((result) => {
+  reading.done = requestDiff(selected.worktreePath, selected.file, view).then((result) => {
     if (diffSelection !== selected || selected.reading !== reading) return;
     diffPanel.setAttribute('aria-busy', 'false');
     reloadDiffButton.disabled = false;
@@ -169,19 +169,23 @@ function loadDiff(view, keepVisible = false) {
   });
 }
 
-function selectDiffFile(file, button) {
-  if (diffSelection?.file.id === file.id) return;
+function selectDiffFile(file, button, worktreePath, worktreeLabel, showWorktreeContext) {
+  if (diffSelection?.file.id === file.id && diffSelection.worktreePath === worktreePath) return;
   diffSelection?.button.setAttribute('aria-pressed', 'false');
-  diffSelection = { file, button };
+  diffSelection = { file, button, worktreePath, worktreeLabel, showWorktreeContext };
   button.setAttribute('aria-pressed', 'true');
-  diffPath.textContent = file.path;
+  diffPath.textContent = showWorktreeContext ? `${worktreeLabel} · ${file.path}` : file.path;
   details.hidden = false;
   loadDiff(file.views[0]);
 }
 
-function retainDiffFile(file, button) {
+function retainDiffFile(worktreePath, worktreeLabel, file, button, showWorktreeContext) {
+  diffSelection.worktreePath = worktreePath;
+  diffSelection.worktreeLabel = worktreeLabel;
+  diffSelection.showWorktreeContext = showWorktreeContext;
   diffSelection.file = file;
   diffSelection.button = button;
+  diffPath.textContent = showWorktreeContext ? `${worktreeLabel} · ${file.path}` : file.path;
   button.setAttribute('aria-pressed', 'true');
   renderDiffTabs();
 }
@@ -200,7 +204,7 @@ async function checkVisibleDiff() {
     return;
   }
 
-  const result = await requestDiff(file, view, true);
+  const result = await requestDiff(selected.worktreePath, file, view, true);
   if (diffSelection !== selected || selected.file !== file || selected.reading !== reading) return;
 
   if (result.error) showDiffNotice('No se pudo comprobar si el diff cambió.');

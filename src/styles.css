@@ -161,6 +161,17 @@ input:focus-visible, select:focus-visible, button:focus-visible {
 .message { margin: 0; padding: 18px 20px; }
 .error { color: var(--error); }
 
+.worktree-heading {
+  padding: 12px 17px 10px;
+  background: #121922;
+  border-top: 1px solid #425168;
+}
+.worktree-heading h3 { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.worktree-path, .worktree-metadata { margin: 5px 0 0; color: var(--muted); font: 11px/1.45 var(--mono); overflow-wrap: anywhere; }
+.worktree-metadata { font: 12px/1.45 'Segoe UI', sans-serif; }
+.worktree-result-message { padding: 10px 17px; color: var(--muted); font-size: 12px; }
+.worktree-result-message.error { color: var(--error); }
+
 .files {
   min-height: 0;
   margin: 0;

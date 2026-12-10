@@ -3,7 +3,15 @@ const { stat } = require('node:fs/promises');
 const { join, posix } = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { openWorktree, readDiff, canDiscard, discardChanges, absoluteFilePath, openInCode, windowsPath } = require('./worktree');
-const { addSavedWorktree, loadSavedWorktrees, removeSavedWorktree, renameSavedWorktree, saveWorktrees } = require('./saved-worktrees');
+const {
+  addSavedWorktree,
+  findSavedWorktreeGroup,
+  loadSavedWorktrees,
+  readSavedWorktreeGroup,
+  removeSavedWorktree,
+  renameSavedWorktree,
+  saveWorktrees,
+} = require('./saved-worktrees');
 
 const page = 'visorgit://app/index.html';
 const assets = new Map(['index.html', 'renderer.js', 'diff-view.js', 'styles.css'].map((name) => [
@@ -45,7 +53,8 @@ app.whenReady().then(async () => {
       event.senderFrame === window.webContents.mainFrame && event.senderFrame?.url === page;
   }
 
-  let worktree;
+  let activeSelection;
+  let activeWorktrees = new Map();
   const savedWorktreesPath = join(app.getPath('userData'), 'saved-worktrees.json');
   let savedWorktrees = await loadSavedWorktrees(savedWorktreesPath);
   let savedWorktreesWrite = Promise.resolve();
@@ -58,15 +67,23 @@ app.whenReady().then(async () => {
 
   let latestOpen = 0;
   let discarding = false;
+  function activeWorktreeMap(members) {
+    return new Map(members.filter(({ error }) => !error).map((member) => [member.path, member]));
+  }
+
   ipcMain.handle('worktree:open', async (event, path) => {
     if (!isAppWindow(event)) {
       return { error: 'No se pudo abrir el árbol de trabajo desde esta ventana.' };
     }
     const request = ++latestOpen;
-    worktree = undefined;
+    const selection = { type: 'worktree', worktrees: [] };
+    activeSelection = selection;
+    activeWorktrees = new Map();
     let result = await openWorktree(path);
-    if (request === latestOpen && !result.error) {
-      worktree = result;
+    if (request === latestOpen && activeSelection === selection && !result.error) {
+      const saved = savedWorktrees.find(({ path: savedPath }) => savedPath === result.path);
+      selection.worktrees = [{ path: result.path, name: saved?.name ?? null }];
+      activeWorktrees = new Map([[result.path, { ...result, name: saved?.name ?? null }]]);
       savedWorktrees = addSavedWorktree(savedWorktrees, result.path);
       try {
         await persistSavedWorktrees();
@@ -78,6 +95,27 @@ app.whenReady().then(async () => {
       }
     }
     return result;
+  });
+
+  ipcMain.handle('worktree:open-group', async (event, groupName) => {
+    if (!isAppWindow(event) || typeof groupName !== 'string') {
+      return { error: 'No se pudo abrir el grupo desde esta ventana.' };
+    }
+    const worktrees = findSavedWorktreeGroup(savedWorktrees, groupName);
+    if (!worktrees) return { error: 'El grupo ya no contiene varios worktrees guardados.' };
+
+    const request = ++latestOpen;
+    const selection = {
+      type: 'group',
+      name: groupName,
+      worktrees: worktrees.map(({ path, name }) => ({ path, name })),
+    };
+    activeSelection = selection;
+    activeWorktrees = new Map();
+
+    const members = await readSavedWorktreeGroup(selection.worktrees, openWorktree);
+    if (request === latestOpen && activeSelection === selection) activeWorktrees = activeWorktreeMap(members);
+    return { groupName, members };
   });
 
   ipcMain.handle('worktree:get-saved', (event) => {
@@ -120,21 +158,33 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.handle('worktree:refresh', async (event) => {
-    if (!isAppWindow(event) || !worktree) {
+    if (!isAppWindow(event) || !activeSelection?.worktrees.length) {
       return { error: 'No se pudo actualizar el árbol de trabajo.' };
     }
-    const active = worktree;
-    const result = await openWorktree(active.path);
-    if (worktree === active && !result.error) worktree = result;
+    const active = activeSelection;
+    if (active.type === 'group') {
+      const members = await readSavedWorktreeGroup(active.worktrees, openWorktree);
+      if (activeSelection === active) activeWorktrees = activeWorktreeMap(members);
+      return { groupName: active.name, members };
+    }
+
+    const path = active.worktrees[0].path;
+    const result = await openWorktree(path);
+    if (activeSelection === active && !result.error) {
+      const name = active.worktrees[0].name;
+      activeWorktrees = new Map([[path, { ...result, name }]]);
+    }
     return result;
   });
 
-  ipcMain.handle('worktree:diff', (event, fileId, view, fingerprintOnly) => {
-    if (!isAppWindow(event) || !worktree || typeof fileId !== 'string') {
+  ipcMain.handle('worktree:diff', (event, path, fileId, view, fingerprintOnly) => {
+    if (!isAppWindow(event) || typeof path !== 'string' || typeof fileId !== 'string') {
       return { error: 'No se pudo abrir el diff desde esta ventana.' };
     }
+    const worktree = activeWorktrees.get(path);
+    if (!worktree) return { error: 'El worktree seleccionado ya no está disponible.' };
     const file = worktree.files.find(({ id }) => id === fileId);
-    return readDiff(worktree.path, file, view, fingerprintOnly === true);
+    return readDiff(path, file, view, fingerprintOnly === true);
   });
 
   function showFileError(message) {
@@ -149,9 +199,9 @@ app.whenReady().then(async () => {
     if (error) throw new Error(error);
   }
 
-  async function confirmDiscard(session, fileId) {
+  async function confirmDiscard(session, path, fileId) {
     if (discarding || session !== latestOpen) return;
-    const active = worktree;
+    const active = activeWorktrees.get(path);
     const file = active?.files.find(({ id }) => id === fileId);
     if (!active || !canDiscard(active, file)) return;
 
@@ -170,7 +220,7 @@ app.whenReady().then(async () => {
       });
       if (answer.response !== 1 || session !== latestOpen) return;
 
-      const current = await openWorktree(active.path);
+      const current = await openWorktree(path);
       if (session !== latestOpen) return;
       if (current.error) result = current;
       else if (current.head !== active.head) result = { error: 'El último commit cambió. Vuelve a seleccionar el archivo.' };
@@ -186,8 +236,10 @@ app.whenReady().then(async () => {
     if (result.error) await showFileError(result.error);
   }
 
-  ipcMain.handle('worktree:file-menu', (event, fileId) => {
-    if (!isAppWindow(event) || !worktree || typeof fileId !== 'string') return;
+  ipcMain.handle('worktree:file-menu', (event, path, fileId) => {
+    if (!isAppWindow(event) || typeof path !== 'string' || typeof fileId !== 'string') return;
+    const worktree = activeWorktrees.get(path);
+    if (!worktree) return;
     const file = worktree.files.find(({ id }) => id === fileId);
     if (!file) return;
     const session = latestOpen;
@@ -222,7 +274,7 @@ app.whenReady().then(async () => {
       {
         label: 'Descartar cambios',
         enabled: !discarding && canDiscard(worktree, file),
-        click: () => { void confirmDiscard(session, fileId); },
+        click: () => { void confirmDiscard(session, path, fileId); },
       },
     ]).popup({ window });
   });

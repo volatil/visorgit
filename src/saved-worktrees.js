@@ -26,6 +26,37 @@ function normalizeSavedWorktrees(value) {
   return [...worktrees.values()];
 }
 
+function savedWorktreeGroupName(path) {
+  return path.split('/').filter(Boolean).at(-1) || path;
+}
+
+function groupSavedWorktrees(worktrees) {
+  const groups = new Map();
+  for (const worktree of worktrees) {
+    const name = savedWorktreeGroupName(worktree.path);
+    if (!groups.has(name)) groups.set(name, []);
+    groups.get(name).push(worktree);
+  }
+  return [...groups].map(([name, members]) => ({ name, members }));
+}
+
+function findSavedWorktreeGroup(worktrees, name) {
+  if (typeof name !== 'string') return undefined;
+  const members = worktrees.filter((worktree) => savedWorktreeGroupName(worktree.path) === name);
+  return members.length > 1 ? members : undefined;
+}
+
+async function readSavedWorktreeGroup(worktrees, openWorktree) {
+  return Promise.all(worktrees.map(async ({ path, name }) => {
+    try {
+      const result = await openWorktree(path);
+      return result.error ? { path, name, error: result.error } : { ...result, name };
+    } catch {
+      return { path, name, error: 'No se pudo leer el estado de este worktree.' };
+    }
+  }));
+}
+
 async function saveWorktrees(filePath, worktrees) {
   await mkdir(dirname(filePath), { recursive: true });
   const temporaryPath = `${filePath}.${randomUUID()}.tmp`;
@@ -81,9 +112,13 @@ function renameSavedWorktree(worktrees, path, name) {
 
 module.exports = {
   addSavedWorktree,
+  findSavedWorktreeGroup,
+  groupSavedWorktrees,
   loadSavedWorktrees,
   normalizeSavedWorktrees,
+  readSavedWorktreeGroup,
   removeSavedWorktree,
   renameSavedWorktree,
+  savedWorktreeGroupName,
   saveWorktrees,
 };

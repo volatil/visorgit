@@ -2,12 +2,13 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('visorgit', {
   openWorktree: (path) => ipcRenderer.invoke('worktree:open', path),
+  openWorktreeGroup: (groupName) => ipcRenderer.invoke('worktree:open-group', groupName),
   getSavedWorktrees: () => ipcRenderer.invoke('worktree:get-saved'),
   removeSavedWorktree: (path) => ipcRenderer.invoke('worktree:remove-saved', path),
   renameSavedWorktree: (path, name) => ipcRenderer.invoke('worktree:rename-saved', path, name),
   onWorktreeSaved: (refresh) => { ipcRenderer.on('worktree:saved', (_event, repositories) => refresh(repositories)); },
   refreshWorktree: () => ipcRenderer.invoke('worktree:refresh'),
-  readDiff: (fileId, view, fingerprintOnly = false) => ipcRenderer.invoke('worktree:diff', fileId, view, fingerprintOnly),
-  showFileMenu: (fileId) => ipcRenderer.invoke('worktree:file-menu', fileId),
+  readDiff: (path, fileId, view, fingerprintOnly = false) => ipcRenderer.invoke('worktree:diff', path, fileId, view, fingerprintOnly),
+  showFileMenu: (path, fileId) => ipcRenderer.invoke('worktree:file-menu', path, fileId),
   onWorktreeChanged: (refresh) => { ipcRenderer.on('worktree:changed', () => refresh()); },
 });
