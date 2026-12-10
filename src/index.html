@@ -69,11 +69,20 @@
         <label for="commit-message">Mensaje del commit</label>
         <div class="push-controls">
           <input id="commit-message" type="text" maxlength="500" required autocomplete="off">
-          <button id="fetch" class="secondary-button" type="button" disabled>Fetch <span id="fetch-count" hidden></span></button>
-          <button id="commit" type="submit" disabled>Commit</button>
-          <button id="push" type="button" disabled>Pushear</button>
+          <button id="fetch" class="secondary-button" type="button" disabled>
+            <span class="operation-label">Fetch <span id="fetch-count" hidden></span></span>
+            <span class="operation-indicator" aria-hidden="true"></span>
+          </button>
+          <button id="commit" type="submit" disabled>
+            <span class="operation-label">Commit</span>
+            <span class="operation-indicator" aria-hidden="true"></span>
+          </button>
+          <button id="push" type="button" disabled>
+            <span class="operation-label">Pushear</span>
+            <span class="operation-indicator" aria-hidden="true"></span>
+          </button>
         </div>
-        <p id="push-status" class="push-status" role="status" hidden></p>
+        <span id="operation-status" class="visually-hidden" role="status"></span>
       </form>
     </section>
     <section id="details" class="details" aria-label="Cambios del archivo" hidden>

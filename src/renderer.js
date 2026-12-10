@@ -12,7 +12,8 @@ const commitButton = document.querySelector('#commit');
 const fetchButton = document.querySelector('#fetch');
 const fetchCount = document.querySelector('#fetch-count');
 const pushButton = document.querySelector('#push');
-const pushStatus = document.querySelector('#push-status');
+const operationStatus = document.querySelector('#operation-status');
+const feedbackTimers = new WeakMap();
 const pushDialog = document.querySelector('#push-dialog');
 const pushBranchesForm = document.querySelector('#push-branches-form');
 const pushBranches = document.querySelector('#push-branches');
@@ -156,7 +157,8 @@ function prepareWorktreeOpen(messageText) {
   branch.hidden = true;
   files.replaceChildren();
   checkedFiles.clear();
-  showPushStatus();
+  for (const button of [fetchButton, commitButton, pushButton]) resetButtonFeedback(button);
+  operationStatus.textContent = '';
   updateGitButtons();
   resetDiff();
   message.textContent = messageText;
@@ -344,13 +346,53 @@ function updateGitButtons() {
   fetchButton.disabled = busy || checkingRemote || !members.some(({ push }) => push);
   fetchCount.hidden = !incoming;
   fetchCount.textContent = incoming;
-  fetchButton.title = incoming ? incomingDescription(incoming) : 'Consultar cambios en el remoto';
+  if (!fetchButton.dataset.feedback && !fetchButton.dataset.operationError) {
+    fetchButton.title = incoming ? incomingDescription(incoming) : 'Consultar cambios en el remoto';
+  }
 }
 
-function showPushStatus(text = '', error = false) {
-  pushStatus.textContent = text;
-  pushStatus.hidden = !text;
-  pushStatus.classList.toggle('error', error);
+function resetButtonFeedback(button) {
+  clearTimeout(feedbackTimers.get(button));
+  feedbackTimers.delete(button);
+  delete button.dataset.feedback;
+  delete button.dataset.operationError;
+  button.removeAttribute('title');
+  button.removeAttribute('aria-busy');
+}
+
+function showButtonFeedback(button, state, message) {
+  resetButtonFeedback(button);
+  button.dataset.feedback = state;
+  operationStatus.textContent = message;
+  if (state === 'loading') {
+    button.setAttribute('aria-busy', 'true');
+    return;
+  }
+
+  if (state === 'error') {
+    button.dataset.operationError = 'true';
+    button.title = message;
+  }
+  feedbackTimers.set(button, setTimeout(() => {
+    if (state === 'error') {
+      delete button.dataset.feedback;
+      feedbackTimers.delete(button);
+    } else {
+      resetButtonFeedback(button);
+      updateGitButtons();
+    }
+  }, state === 'success' ? 1500 : 3000));
+}
+
+function operationResult(result, success) {
+  if (result.error) return { state: 'error', message: result.error };
+  if (result.skipped) return { state: 'error', message: 'Espera a que termine la operación en curso.' };
+  const failed = result.results.some(({ error }) => error);
+  const lines = result.results.map((entry) => {
+    const status = entry.error || success(entry);
+    return result.results.length > 1 ? `${entry.path}\n${status}` : status;
+  });
+  return { state: failed ? 'error' : 'success', message: lines.join('\n\n') };
 }
 
 files.addEventListener('change', updateGitButtons);
@@ -366,26 +408,26 @@ async function checkRemote(manual = false) {
   checkingRemote = true;
   manualFetch = manual;
   updateGitButtons();
-  if (manual) showPushStatus('Consultando el remoto…');
+  if (manual) showButtonFeedback(fetchButton, 'loading', 'Consultando el remoto…');
 
+  let feedback;
   try {
     const result = await window.visorgit.fetchWorktrees();
     if (session !== worktreeSession) return;
-    if (manual && result.error) showPushStatus(result.error, true);
-    else if (manual && result.skipped) showPushStatus('Espera a que termine la operación en curso.');
-    else if (manual) {
-      const lines = result.results.map(({ path, behind, error }) => {
-        const status = error || (behind ? `Hay ${incomingDescription(behind)} para traer con pull.` : 'No hay commits remotos pendientes.');
-        return result.results.length > 1 ? `${path}\n${status}` : status;
-      });
-      showPushStatus(lines.join('\n\n'), result.results.some(({ error }) => error));
+    if (manual) {
+      feedback = operationResult(result, ({ behind }) => behind
+        ? `Hay ${incomingDescription(behind)} para traer con pull.`
+        : 'No hay commits remotos pendientes.');
     }
     if (!result.skipped && !result.error) await refreshWorktree();
   } catch {
-    if (manual && session === worktreeSession) showPushStatus('No se pudo consultar el remoto.', true);
+    feedback = { state: 'error', message: 'No se pudo consultar el remoto.' };
   } finally {
     checkingRemote = false;
     manualFetch = false;
+    if (manual && session === worktreeSession && feedback) {
+      showButtonFeedback(fetchButton, feedback.state, feedback.message);
+    }
     updateGitButtons();
   }
 }
@@ -393,33 +435,25 @@ async function checkRemote(manual = false) {
 fetchButton.addEventListener('click', () => void checkRemote(true));
 setInterval(() => void checkRemote(), 120_000);
 
-async function runGitOperation({ working, failure, success, run, clearMessage = false }) {
+async function runGitOperation(button, { working, failure, success, run, clearMessage = false }) {
   writing = true;
   commitMessage.readOnly = true;
   for (const checkbox of files.querySelectorAll('.commit-file')) checkbox.disabled = true;
   updateSavedWorktreeButtons();
   updateGitButtons();
-  showPushStatus(working);
+  showButtonFeedback(button, 'loading', working);
+  let feedback;
   try {
-    const result = await run();
-    if (result.error) {
-      showPushStatus(result.error, true);
-    } else {
-      const failed = result.results.some(({ error }) => error);
-      if (!failed && clearMessage) commitMessage.value = '';
-      const lines = result.results.map(({ path, branch, error }) => {
-        const outcome = error || success(branch);
-        return result.results.length > 1 ? `${path}\n${outcome}` : outcome;
-      });
-      showPushStatus(lines.join('\n\n'), failed);
-    }
+    feedback = operationResult(await run(), success);
+    if (feedback.state === 'success' && clearMessage) commitMessage.value = '';
   } catch {
-    showPushStatus(failure, true);
+    feedback = { state: 'error', message: failure };
   } finally {
     await refreshWorktree();
     writing = false;
     commitMessage.readOnly = false;
     for (const checkbox of files.querySelectorAll('.commit-file')) checkbox.disabled = false;
+    showButtonFeedback(button, feedback.state, feedback.message);
     finishWorktreeOpen();
   }
 }
@@ -432,20 +466,20 @@ commitForm.addEventListener('submit', (event) => {
     path: dataset.path,
     id: dataset.id,
   }));
-  void runGitOperation({
+  void runGitOperation(commitButton, {
     working: 'Creando commit local…',
     failure: 'No se pudo confirmar el resultado del commit. Revisa el estado de Git.',
-    success: (branch) => `Commit creado en ${branch}.`,
+    success: ({ branch }) => `Commit creado en ${branch}.`,
     run: () => window.visorgit.commitFiles(selections, message),
     clearMessage: true,
   });
 });
 
 function pushSelectedBranches(selections) {
-  void runGitOperation({
+  void runGitOperation(pushButton, {
     working: 'Verificando el remoto antes del push…',
     failure: 'No se pudo confirmar el resultado del push. Revisa el estado de Git.',
-    success: (branch) => `Push completado en ${branch}.`,
+    success: ({ branch }) => `Push completado en ${branch}.`,
     run: () => window.visorgit.pushBranches(selections),
   });
 }

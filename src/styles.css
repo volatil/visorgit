@@ -227,7 +227,49 @@ input:focus-visible, select:focus-visible, button:focus-visible, summary:focus-v
 .push-form { padding: 12px 14px; border-top: 1px solid var(--border); }
 .push-controls { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 .push-controls input { grid-column: 1 / -1; }
-.push-controls button { padding-inline: 4px; }
+.push-controls button { position: relative; padding-inline: 4px; }
+.operation-indicator {
+  position: absolute;
+  inset: 0;
+  display: none;
+  place-items: center;
+}
+.push-controls [data-feedback] .operation-label { opacity: 0; }
+.push-controls [data-feedback] .operation-indicator { display: grid; }
+.push-controls [data-feedback="loading"] .operation-indicator::before {
+  content: '';
+  width: 15px;
+  height: 15px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: operation-spin .75s linear infinite;
+}
+.push-controls [data-feedback="success"] .operation-indicator::before {
+  content: '';
+  width: 7px;
+  height: 13px;
+  border: solid #a6ebce;
+  border-width: 0 2px 2px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+.push-controls [data-feedback="error"] .operation-indicator::before {
+  content: '!';
+  color: var(--error);
+  font-size: 18px;
+}
+@keyframes operation-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .push-controls [data-feedback="loading"] .operation-indicator::before { animation: none; }
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 #fetch-count {
   margin-left: 2px;
   padding: 1px 4px;
@@ -240,7 +282,6 @@ input:focus-visible, select:focus-visible, button:focus-visible, summary:focus-v
 .push-branches label { display: flex; align-items: flex-start; gap: 10px; padding: 8px 0; }
 .push-branches input { width: 16px; margin: 2px 0 0; padding: 0; }
 .push-branches span { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
-.push-status { margin: 8px 0 0; max-height: 90px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
 
 .file-select {
   width: 100%;
