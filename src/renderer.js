@@ -480,31 +480,27 @@ function renderFile(file, worktreePath, worktreeLabel = '', showWorktreeContext 
   const path = document.createElement('bdi');
   path.className = 'file-path';
   path.textContent = file.path;
-  const states = document.createElement('span');
-  states.className = 'file-states';
-
-  function showState(kind, label) {
-    const badge = document.createElement('span');
-    badge.className = `state ${kind}`;
-    badge.textContent = label;
-    states.append(badge);
-  }
-
-  function showTrackedState(status, kind, label) {
-    if (!status) return;
-    const badgeKind = status === 'D' ? 'deleted' : status === 'A' ? 'added' : kind;
-    showState(badgeKind, `${label} · ${changes[status] ?? status}`);
-  }
-
+  const statuses = [];
   if (file.conflict) {
-    showState('conflict', `Conflicto · ${file.indexStatus}${file.worktreeStatus}`);
+    statuses.push(`Conflicto · ${file.indexStatus}${file.worktreeStatus}`);
   } else {
-    showTrackedState(file.indexStatus, 'staged', 'Preparado');
-    showTrackedState(file.worktreeStatus, 'unstaged', 'Pendiente');
+    if (file.indexStatus) statuses.push(`Preparado · ${changes[file.indexStatus] ?? file.indexStatus}`);
+    if (file.worktreeStatus) statuses.push(`Pendiente · ${changes[file.worktreeStatus] ?? file.worktreeStatus}`);
   }
-  if (file.untracked) showState('added', 'Sin seguimiento');
+  if (file.untracked) statuses.push('Sin seguimiento');
 
-  select.append(path, states);
+  const statusKind = file.indexStatus === 'D' || file.worktreeStatus === 'D'
+    ? 'deleted'
+    : file.untracked || file.indexStatus === 'A' || file.worktreeStatus === 'A'
+      ? 'added'
+      : 'modified';
+  const statusIcon = document.createElement('span');
+  statusIcon.className = `file-status-icon ${statusKind}`;
+  statusIcon.setAttribute('role', 'img');
+  statusIcon.setAttribute('aria-label', statuses.join('; ') || 'Cambio');
+  statusIcon.title = statuses.join('; ') || 'Cambio';
+
+  select.append(path, statusIcon);
   row.append(select);
   if (!file.conflict && !file.submodule && !file.unsupportedPath && !file.path.endsWith('/')) {
     const checkbox = document.createElement('input');

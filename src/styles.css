@@ -416,8 +416,12 @@ button.revert-pending:enabled:hover { border-color: #70404a; background: #48252c
 .push-branches span { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
 
 .file-select {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   width: 100%;
-  padding: 12px 17px;
+  min-height: 0;
+  padding: 9px 12px 9px 17px;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -431,12 +435,30 @@ button.revert-pending:enabled:hover { border-color: #70404a; background: #48252c
 .file-row:has(.file-select[aria-pressed='true']) { border-left-color: var(--focus); background: #202f44; }
 .file-select.range-selected, .file-select[aria-pressed='true'] { background: transparent; }
 .file-select:focus-visible { outline: none; }
-.file-path { display: block; font: 13px var(--mono); overflow-wrap: anywhere; white-space: pre-wrap; }
-.file-states { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
-.state { padding: 2px 6px 3px; border-radius: 4px; font-size: 12px; }
-.staged, .added { color: #a6ebce; background: #17372e; }
-.unstaged { color: #f8d29a; background: #403019; }
-.deleted, .conflict { color: var(--error); background: #48252c; }
+.file-path { flex: 1; min-width: 0; font: 13px var(--mono); overflow-wrap: anywhere; white-space: pre-wrap; }
+.file-status-icon {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-left: auto;
+}
+.file-status-icon::before {
+  content: '';
+  position: absolute;
+  inset: 1px;
+  border: 1.5px solid currentColor;
+  border-radius: 2px;
+}
+.file-status-icon::after { position: relative; font: 600 14px/1 'Segoe UI', sans-serif; }
+.file-status-icon.modified { color: #eab308; }
+.file-status-icon.modified::after { content: ''; width: 4px; height: 4px; border-radius: 1px; background: currentColor; }
+.file-status-icon.added { color: #22c55e; }
+.file-status-icon.added::after { content: '+'; }
+.file-status-icon.deleted { color: #f43f5e; }
+.file-status-icon.deleted::after { content: '−'; }
 
 .details:not([hidden]) {
   display: flex;
