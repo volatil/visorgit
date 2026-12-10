@@ -13,6 +13,7 @@ const fetchButton = document.querySelector('#fetch');
 const fetchCount = document.querySelector('#fetch-count');
 const pushButton = document.querySelector('#push');
 const fileSelection = window.VisorGitFileSelection;
+const keyboardShortcuts = window.VisorGitKeyboardShortcuts;
 const operationStatus = document.querySelector('#operation-status');
 const feedbackTimers = new WeakMap();
 const pushDialog = document.querySelector('#push-dialog');
@@ -502,6 +503,15 @@ files.addEventListener('keydown', (event) => {
     .filter(Boolean);
   fileSelection.toggleCommitCheckboxes(checkboxes);
   updateGitButtons();
+});
+document.addEventListener('keydown', (event) => {
+  keyboardShortcuts.handleKeyboardShortcut(event, {
+    dialogOpen: Boolean(document.querySelector('dialog[open]')),
+    commitEnabled: !commitButton.disabled,
+    pushEnabled: !pushButton.disabled,
+    onCommit: () => commitButton.click(),
+    onPush: () => pushButton.click(),
+  });
 });
 selectAllFiles.addEventListener('change', () => {
   for (const checkbox of files.querySelectorAll('.commit-file:enabled')) checkbox.checked = selectAllFiles.checked;
