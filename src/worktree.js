@@ -86,9 +86,9 @@ async function windowsPath(path) {
   return stdout.toString('utf8').replace(/\n$/, '');
 }
 
-function git(path, args, acceptChanges = false) {
+function git(path, args, acceptChanges = false, environment = []) {
   return runInWsl([
-    'git', '--no-optional-locks', '--literal-pathspecs', '-c', 'core.fsmonitor=false', '-C', path, ...args,
+    ...environment, 'git', '--no-optional-locks', '--literal-pathspecs', '-c', 'core.fsmonitor=false', '-C', path, ...args,
   ], acceptChanges);
 }
 
@@ -125,9 +125,32 @@ async function readPushState(path, { branch, head }) {
   const tracking = trackingRef || `refs/remotes/${remote}/${ref.slice('refs/heads/'.length)}`;
   const remoteHead = await git(path, ['rev-parse', '--verify', '--quiet', tracking], true);
   const publish = !remoteHead.length;
-  const ahead = publish ? null : Number(await git(path, ['rev-list', '--count', `${remoteHead.toString().trim()}..${head}`]));
+  const counts = publish ? null : await git(path, ['rev-list', '--left-right', '--count', `${head}...${remoteHead.toString().trim()}`]);
+  const [ahead, behind] = counts ? counts.toString().trim().split(/\s+/).map(Number) : [null, 0];
   const key = createHash('sha256').update(JSON.stringify([remote, ref, tracking, Boolean(upstreamRemote), urls.toString()])).digest('hex');
-  return { remote, ref, key, ahead, publish, setUpstream: !upstreamRemote };
+  return { remote, ref, tracking, key, ahead, behind, publish, setUpstream: !upstreamRemote };
+}
+
+async function fetchBranch({ path, push }) {
+  if (!push?.tracking.startsWith('refs/remotes/')) {
+    return { error: 'No se pudo localizar la referencia remota de seguimiento de esta rama.' };
+  }
+
+  try {
+    await git(path, [
+      'fetch', '--no-tags', '--no-prune', '--no-recurse-submodules', '--no-auto-maintenance', '--no-write-fetch-head', '--refmap=',
+      '--', push.remote, `+${push.ref}:${push.tracking}`,
+    ], false, ['GIT_TERMINAL_PROMPT=0', 'GIT_ASKPASS=/bin/false', 'GCM_INTERACTIVE=Never', 'SSH_ASKPASS_REQUIRE=never']);
+  } catch (error) {
+    const missingRef = error.code === 128 && error.stderr?.toString().split(/\r?\n/)
+      .includes(`fatal: couldn't find remote ref ${push.ref}`);
+    if (!missingRef || !push.publish) {
+      return { error: error.killed
+        ? 'El remoto tardó demasiado en responder al fetch.'
+        : 'No se pudo consultar la rama remota. Revisa la conexión, el acceso y el destino.' };
+    }
+  }
+  return openWorktree(path);
 }
 
 async function openWorktree(path) {
@@ -309,9 +332,22 @@ async function pushBranch(worktree) {
   const { path } = worktree;
   const current = await openWorktree(path);
   if (current.error) return { error: current.error };
-  const { push, branch, head } = current;
-  if (!push || branch !== worktree.branch || head !== worktree.head || push.key !== worktree.push?.key) {
+  function matchesTarget({ push, branch, head }) {
+    return push && branch === worktree.branch && head === worktree.head && push.key === worktree.push?.key;
+  }
+  if (!matchesTarget(current)) {
     return { error: 'La rama, sus commits o el destino del push cambiaron. Revisa la selección y vuelve a intentarlo.' };
+  }
+
+  const refreshed = await fetchBranch(current);
+  if (refreshed.error) return { error: `Push detenido. ${refreshed.error}` };
+  if (!matchesTarget(refreshed)) {
+    return { error: 'La rama o el destino cambió durante el fetch. Revisa la selección y vuelve a intentarlo.' };
+  }
+  const { push, branch } = refreshed;
+  if (push.behind > 0) {
+    const incoming = push.behind === 1 ? '1 commit remoto pendiente' : `${push.behind} commits remotos pendientes`;
+    return { error: `Push detenido. Hay ${incoming}. Haz pull en ${branch} antes de pushear.` };
   }
   if (!push.publish && push.ahead === 0) return { error: 'Esta rama ya no tiene commits pendientes.' };
 
@@ -337,6 +373,7 @@ module.exports = {
   discardChanges,
   canCommitFile,
   commitFiles,
+  fetchBranch,
   pushBranch,
   absoluteFilePath,
   openInCode,

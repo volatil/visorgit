@@ -21,6 +21,8 @@ Para restaurar un archivo modificado a la versión del último commit, haz clic 
 
 Marca los archivos que quieras incluir, escribe un mensaje y pulsa **Commit**. Puedes guardar varios commits locales y luego pulsar **Pushear** aunque la lista de archivos esté limpia. Si abriste un grupo, elige en el diálogo las ramas que quieres subir.
 
+**Fetch** consulta las ramas remotas de los worktrees abiertos y muestra cuántos commits quedan por traer. El visor también hace esta comprobación cada dos minutos y antes de cada push. Si la rama tiene commits remotos pendientes, el visor detiene el push para que puedas hacer pull primero.
+
 ## Pruebas
 
 ```powershell

@@ -9,6 +9,8 @@ const files = document.querySelector('#files');
 const commitForm = document.querySelector('#commit-form');
 const commitMessage = document.querySelector('#commit-message');
 const commitButton = document.querySelector('#commit');
+const fetchButton = document.querySelector('#fetch');
+const fetchCount = document.querySelector('#fetch-count');
 const pushButton = document.querySelector('#push');
 const pushStatus = document.querySelector('#push-status');
 const pushDialog = document.querySelector('#push-dialog');
@@ -37,6 +39,8 @@ let savedWorktrees = [];
 let activeView;
 let opening = false;
 let writing = false;
+let checkingRemote = false;
+let manualFetch = false;
 let checkedFiles = new Set();
 
 const changes = {
@@ -313,12 +317,18 @@ function pendingBranches() {
   return (activeView?.members ?? []).filter(({ push }) => push && (push.publish || push.ahead > 0));
 }
 
+function incomingDescription(behind) {
+  return behind === 1 ? '1 commit remoto pendiente' : `${behind} commits remotos pendientes`;
+}
+
 function updateGitButtons() {
   const checkboxes = [...files.querySelectorAll('.commit-file')];
   checkedFiles = new Set(checkboxes.filter(({ checked }) => checked).map(fileSelectionKey));
-  const busy = writing || opening;
+  const busy = writing || opening || manualFetch;
   const selected = checkedFiles.size;
-  const total = (activeView?.members ?? []).reduce((sum, member) => sum + (member.files?.length ?? 0), 0);
+  const members = activeView?.members ?? [];
+  const total = members.reduce((sum, member) => sum + (member.files?.length ?? 0), 0);
+  const incoming = members.reduce((sum, member) => sum + (member.push?.behind ?? 0), 0);
   const isGroup = activeView?.type === 'group';
   changesGroup.hidden = !isGroup;
   changesGroup.textContent = isGroup ? `Cambios del grupo: ${activeView.groupName}` : '';
@@ -331,6 +341,10 @@ function updateGitButtons() {
     : 'Archivos con cambios';
   commitButton.disabled = busy || !checkedFiles.size || !commitMessage.value.trim();
   pushButton.disabled = busy || !pendingBranches().length;
+  fetchButton.disabled = busy || checkingRemote || !members.some(({ push }) => push);
+  fetchCount.hidden = !incoming;
+  fetchCount.textContent = incoming;
+  fetchButton.title = incoming ? incomingDescription(incoming) : 'Consultar cambios en el remoto';
 }
 
 function showPushStatus(text = '', error = false) {
@@ -345,6 +359,39 @@ selectAllFiles.addEventListener('change', () => {
   updateGitButtons();
 });
 commitMessage.addEventListener('input', updateGitButtons);
+
+async function checkRemote(manual = false) {
+  if (fetchButton.disabled || !worktreeSession) return;
+  const session = worktreeSession;
+  checkingRemote = true;
+  manualFetch = manual;
+  updateGitButtons();
+  if (manual) showPushStatus('Consultando el remoto…');
+
+  try {
+    const result = await window.visorgit.fetchWorktrees();
+    if (session !== worktreeSession) return;
+    if (manual && result.error) showPushStatus(result.error, true);
+    else if (manual && result.skipped) showPushStatus('Espera a que termine la operación en curso.');
+    else if (manual) {
+      const lines = result.results.map(({ path, behind, error }) => {
+        const status = error || (behind ? `Hay ${incomingDescription(behind)} para traer con pull.` : 'No hay commits remotos pendientes.');
+        return result.results.length > 1 ? `${path}\n${status}` : status;
+      });
+      showPushStatus(lines.join('\n\n'), result.results.some(({ error }) => error));
+    }
+    if (!result.skipped && !result.error) await refreshWorktree();
+  } catch {
+    if (manual && session === worktreeSession) showPushStatus('No se pudo consultar el remoto.', true);
+  } finally {
+    checkingRemote = false;
+    manualFetch = false;
+    updateGitButtons();
+  }
+}
+
+fetchButton.addEventListener('click', () => void checkRemote(true));
+setInterval(() => void checkRemote(), 120_000);
 
 async function runGitOperation({ working, failure, success, run, clearMessage = false }) {
   writing = true;
@@ -396,7 +443,7 @@ commitForm.addEventListener('submit', (event) => {
 
 function pushSelectedBranches(selections) {
   void runGitOperation({
-    working: 'Haciendo push…',
+    working: 'Verificando el remoto antes del push…',
     failure: 'No se pudo confirmar el resultado del push. Revisa el estado de Git.',
     success: (branch) => `Push completado en ${branch}.`,
     run: () => window.visorgit.pushBranches(selections),
@@ -484,7 +531,8 @@ function renderWorktree(result) {
 function worktreeBranch(result) {
   const name = result.branch ?? (result.head ? `HEAD separado · ${result.head.slice(0, 7)}` : 'Sin commits');
   const pending = pushDescription(result.push);
-  return pending ? `${name} · ${pending}` : name;
+  const incoming = result.push?.behind ? incomingDescription(result.push.behind) : '';
+  return [name, pending, incoming].filter(Boolean).join(' · ');
 }
 
 function pushDescription(push) {
@@ -580,6 +628,7 @@ async function openSavedGroup(groupName) {
     if (!worktreeSession) message.hidden = true;
     finishWorktreeOpen();
   }
+  if (worktreeSession) void checkRemote();
 }
 
 async function openSelectedWorktree(path) {
@@ -601,6 +650,7 @@ async function openSelectedWorktree(path) {
     if (!worktreeSession) message.hidden = true;
     finishWorktreeOpen();
   }
+  if (worktreeSession) void checkRemote();
 }
 
 function refreshWorktree() {

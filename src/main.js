@@ -2,7 +2,7 @@ const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net, 
 const { stat } = require('node:fs/promises');
 const { join, posix } = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { openWorktree, readDiff, canDiscard, discardChanges, commitFiles, pushBranch, absoluteFilePath, openInCode, windowsPath } = require('./worktree');
+const { openWorktree, readDiff, canDiscard, discardChanges, commitFiles, fetchBranch, pushBranch, absoluteFilePath, openInCode, windowsPath } = require('./worktree');
 const {
   addSavedWorktree,
   findSavedWorktreeGroup,
@@ -69,6 +69,7 @@ app.whenReady().then(async () => {
   let choosingFolder = false;
   let discarding = false;
   let writing = false;
+  let fetching;
   function activeWorktreeMap(members) {
     return new Map(members.filter(({ error }) => !error).map((member) => [member.path, member]));
   }
@@ -220,6 +221,32 @@ app.whenReady().then(async () => {
     }
   }
 
+  ipcMain.handle('worktree:fetch', async (event) => {
+    if (!isAppWindow(event)) return { error: 'No se pudo iniciar el fetch desde esta ventana.' };
+    if (writing || discarding) return { skipped: true };
+    if (fetching) return fetching.selection === activeSelection ? fetching.result : { skipped: true };
+    const worktrees = [...activeWorktrees.values()].filter(({ push }) => push);
+    if (!worktrees.length) return { error: 'Los worktrees abiertos no tienen una rama remota para consultar.' };
+
+    const fetch = {
+      selection: activeSelection,
+      result: (async () => {
+        const results = [];
+        for (const worktree of worktrees) {
+          const { branch, push, error } = await fetchBranch(worktree);
+          results.push({ path: worktree.path, branch: branch ?? worktree.branch, behind: push?.behind ?? 0, error });
+        }
+        return { results };
+      })(),
+    };
+    fetching = fetch;
+    try {
+      return await fetch.result;
+    } finally {
+      fetching = undefined;
+    }
+  });
+
   ipcMain.handle('worktree:commit', (event, selections, message) => {
     if (!isAppWindow(event)) return { error: 'No se pudo iniciar el commit desde esta ventana.' };
     if (writing || discarding) return { error: 'Espera a que termine la operación en curso.' };
@@ -256,7 +283,11 @@ app.whenReady().then(async () => {
       }
       worktrees.add(worktree);
     }
-    return writeWorktrees(worktrees, pushBranch);
+    const pendingFetch = fetching?.result;
+    return writeWorktrees(worktrees, async (worktree) => {
+      await pendingFetch;
+      return pushBranch(worktree);
+    });
   });
 
   function showFileError(message) {
