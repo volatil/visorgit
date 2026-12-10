@@ -43,6 +43,7 @@ let writing = false;
 let checkingRemote = false;
 let manualFetch = false;
 let checkedFiles = new Set();
+const lastRepositoryKey = 'last-repository';
 
 const changes = {
   A: 'Agregado',
@@ -655,6 +656,9 @@ async function openSavedGroup(groupName) {
     else {
       worktreeSession = Symbol();
       renderWorktreeGroup(result.groupName, result.members);
+      if (result.members.some(({ error }) => !error)) {
+        localStorage.setItem(lastRepositoryKey, `group:${result.groupName}`);
+      }
     }
   } catch {
     showWorktreeError('No se pudo abrir el grupo de worktrees.');
@@ -675,6 +679,7 @@ async function openSelectedWorktree(path) {
     else {
       worktreeSession = Symbol();
       renderWorktree(result);
+      localStorage.setItem(lastRepositoryKey, result.path);
       if (result.saveError) showWorktreeError(result.saveError);
       renderSavedWorktrees(await window.visorgit.getSavedWorktrees(), result.path);
     }
@@ -713,7 +718,10 @@ window.visorgit.onWorktreeChanged(refreshWorktree);
 window.visorgit.onWorktreeSaved(({ repositories, path }) => renderSavedWorktrees(repositories, path));
 const initialSavedRepositoriesRevision = savedRepositoriesRevision;
 window.visorgit.getSavedWorktrees().then((repositories) => {
-  if (savedRepositoriesRevision === initialSavedRepositoriesRevision) renderSavedWorktrees(repositories);
+  if (savedRepositoriesRevision !== initialSavedRepositoriesRevision || opening) return;
+  renderSavedWorktrees(repositories, localStorage.getItem(lastRepositoryKey));
+  if (!savedRepositories.value && repositories.length) savedRepositories.value = repositories[0].path;
+  if (savedRepositories.value) savedRepositories.dispatchEvent(new Event('change'));
 });
 
 files.addEventListener('contextmenu', (event) => {
