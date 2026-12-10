@@ -16,6 +16,10 @@ const pushBranchesForm = document.querySelector('#push-branches-form');
 const pushBranches = document.querySelector('#push-branches');
 const confirmPushButton = document.querySelector('#confirm-push');
 const savedRepositories = document.querySelector('#saved-repos');
+const repositoryActions = document.querySelector('#repository-actions');
+const repositoryMenu = document.querySelector('#repository-menu');
+const repositoryMenuTrigger = repositoryActions.querySelector('summary');
+const fileActionButtons = repositoryMenu.querySelectorAll('[data-file-action]');
 const addSavedButton = document.querySelector('#add-saved');
 const renameSavedButton = document.querySelector('#rename-saved');
 const removeSavedButton = document.querySelector('#remove-saved');
@@ -89,6 +93,48 @@ function updateSavedWorktreeButtons() {
   addSavedButton.disabled = busy;
   renameSavedButton.disabled = !canEdit;
   removeSavedButton.disabled = !canEdit;
+  updateFileActionButtons();
+}
+
+function updateFileActionButtons() {
+  const file = diffSelection?.file;
+  const available = !opening && !writing && file && !file.unsupportedPath;
+  const exists = file && file.worktreeStatus !== 'D' && (file.indexStatus !== 'D' || file.untracked);
+  for (const button of fileActionButtons) {
+    button.disabled = !available || (button.dataset.fileAction === 'open-code' && !exists);
+  }
+}
+
+repositoryActions.addEventListener('toggle', () => {
+  if (repositoryActions.open) updateFileActionButtons();
+});
+
+repositoryMenu.addEventListener('click', (event) => {
+  if (!event.target.closest('button:enabled')) return;
+  repositoryActions.open = false;
+  repositoryMenuTrigger.focus();
+}, { capture: true });
+
+document.addEventListener('pointerdown', (event) => {
+  if (!repositoryActions.contains(event.target)) repositoryActions.open = false;
+});
+
+repositoryActions.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape' || !repositoryActions.open) return;
+  event.preventDefault();
+  repositoryActions.open = false;
+  repositoryMenuTrigger.focus();
+});
+
+for (const button of fileActionButtons) {
+  button.addEventListener('click', async () => {
+    if (!diffSelection || opening || writing) return;
+    try {
+      await window.visorgit.runFileAction(diffSelection.worktreePath, diffSelection.file.id, button.dataset.fileAction);
+    } catch {
+      showWorktreeError('No se pudo ejecutar la acción del archivo.');
+    }
+  });
 }
 
 function selectedSavedWorktree() {
@@ -432,6 +478,7 @@ function renderWorktree(result) {
   focusedButton?.focus({ preventScroll: true });
   if (retained) retainDiffFile(retained.path, retained.path, retained.file, retained.button, false);
   else if (diffSelection) resetDiff();
+  updateFileActionButtons();
 }
 
 function worktreeBranch(result) {
@@ -514,6 +561,7 @@ function renderWorktreeGroup(groupName, members) {
   focusedButton?.focus({ preventScroll: true });
   if (retained) retainDiffFile(retained.path, retained.label, retained.file, retained.button, true);
   else if (diffSelection) resetDiff();
+  updateFileActionButtons();
 }
 
 async function openSavedGroup(groupName) {

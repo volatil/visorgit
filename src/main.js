@@ -308,8 +308,8 @@ app.whenReady().then(async () => {
     if (result.error) await showFileError(result.error);
   }
 
-  ipcMain.handle('worktree:file-menu', (event, path, fileId) => {
-    if (!isAppWindow(event) || typeof path !== 'string' || typeof fileId !== 'string') return;
+  function fileMenuTarget(path, fileId) {
+    if (typeof path !== 'string' || typeof fileId !== 'string') return;
     const worktree = activeWorktrees.get(path);
     if (!worktree) return;
     const file = worktree.files.find(({ id }) => id === fileId);
@@ -319,8 +319,9 @@ app.whenReady().then(async () => {
     const supported = !file.unsupportedPath;
     const existsInStatus = file.worktreeStatus !== 'D' && (file.indexStatus !== 'D' || file.untracked);
 
-    function fileAction(label, action, error, enabled = supported) {
+    function fileAction(id, label, action, error, enabled = supported) {
       return {
+        id,
         label,
         enabled,
         click: async () => {
@@ -334,14 +335,33 @@ app.whenReady().then(async () => {
       };
     }
 
-    Menu.buildFromTemplate([
-      fileAction('Copiar ruta de archivo', () => clipboard.writeText(absolute), 'No se pudo copiar la ruta al portapapeles.'),
-      fileAction('Copiar ruta relativa de archivo', () => clipboard.writeText(file.path), 'No se pudo copiar la ruta al portapapeles.'),
-      { type: 'separator' },
-      fileAction('Abrir en Visual Studio Code', () => openInCode(absolute),
+    const actions = [
+      fileAction('copy-absolute', 'Copiar ruta de archivo', () => clipboard.writeText(absolute), 'No se pudo copiar la ruta al portapapeles.'),
+      fileAction('copy-relative', 'Copiar ruta relativa de archivo', () => clipboard.writeText(file.path), 'No se pudo copiar la ruta al portapapeles.'),
+      fileAction('open-code', 'Abrir en Visual Studio Code', () => openInCode(absolute),
         'No se pudo abrir el archivo en Visual Studio Code. Comprueba que exista y que el comando code esté disponible en Ubuntu WSL.',
         supported && existsInStatus),
-      fileAction('Mostrar en el Explorador', () => showInExplorer(absolute), 'No se pudo abrir la carpeta del archivo en el Explorador.'),
+      fileAction('show-explorer', 'Mostrar en el Explorador', () => showInExplorer(absolute), 'No se pudo abrir la carpeta del archivo en el Explorador.'),
+    ];
+    return { worktree, file, session, actions };
+  }
+
+  ipcMain.handle('worktree:file-action', (event, path, fileId, actionId) => {
+    if (!isAppWindow(event)) return;
+    const target = fileMenuTarget(path, fileId);
+    const action = target?.actions.find(({ id }) => id === actionId);
+    if (action?.enabled) return action.click();
+  });
+
+  ipcMain.handle('worktree:file-menu', (event, path, fileId) => {
+    if (!isAppWindow(event)) return;
+    const target = fileMenuTarget(path, fileId);
+    if (!target) return;
+    const { worktree, file, session, actions } = target;
+    Menu.buildFromTemplate([
+      ...actions.slice(0, 2),
+      { type: 'separator' },
+      ...actions.slice(2),
       { type: 'separator' },
       {
         label: 'Descartar cambios',

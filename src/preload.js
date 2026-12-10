@@ -13,5 +13,6 @@ contextBridge.exposeInMainWorld('visorgit', {
   commitFiles: (selections, message) => ipcRenderer.invoke('worktree:commit', selections, message),
   pushBranches: (selections) => ipcRenderer.invoke('worktree:push', selections),
   showFileMenu: (path, fileId) => ipcRenderer.invoke('worktree:file-menu', path, fileId),
+  runFileAction: (path, fileId, actionId) => ipcRenderer.invoke('worktree:file-action', path, fileId, actionId),
   onWorktreeChanged: (refresh) => { ipcRenderer.on('worktree:changed', () => refresh()); },
 });
