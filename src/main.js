@@ -146,6 +146,20 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('worktree:remove-saved', async (event, path) => {
     if (!isAppWindow(event) || typeof path !== 'string') return { error: 'No se pudo quitar el repositorio guardado.' };
+    if (!savedWorktrees.some((worktree) => worktree.path === path)) return { repositories: savedWorktrees };
+
+    const { response } = await dialog.showMessageBox(window, {
+      type: 'question',
+      title: 'Remover repositorio',
+      message: '¿Quitar este repositorio de la lista?',
+      detail: `${path}\n\nLa carpeta y sus archivos se conservarán.`,
+      buttons: ['Cancelar', 'Remover repositorio'],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+    });
+    if (response !== 1) return { canceled: true };
+
     const previous = savedWorktrees;
     const updated = removeSavedWorktree(savedWorktrees, path);
     if (updated.length === savedWorktrees.length) return { repositories: savedWorktrees };
@@ -205,7 +219,7 @@ app.whenReady().then(async () => {
     const worktree = activeWorktrees.get(path);
     if (!worktree) return { error: 'El worktree seleccionado ya no está disponible.' };
     const file = worktree.files.find(({ id }) => id === fileId);
-    return readDiff(path, file, view, fingerprintOnly === true);
+    return readDiff(worktree, file, view, fingerprintOnly === true);
   });
 
   async function writeWorktrees(worktrees, write) {
@@ -326,7 +340,9 @@ app.whenReady().then(async () => {
       const current = await openWorktree(path);
       if (session !== latestOpen) return;
       if (current.error) result = current;
-      else if (current.head !== active.head) result = { error: 'El último commit cambió. Vuelve a seleccionar el archivo.' };
+      else if (current.head !== active.head || current.gitExe !== active.gitExe) {
+        result = { error: 'El último commit o la instalación de Git cambió. Vuelve a seleccionar el archivo.' };
+      }
       else result = await discardChanges(current, current.files.find(({ id }) => id === fileId));
     } catch {
       result = { error: 'No se pudo descartar el cambio.' };

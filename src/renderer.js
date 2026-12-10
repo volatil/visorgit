@@ -211,6 +211,7 @@ removeSavedButton.addEventListener('click', async () => {
   removeSavedButton.disabled = true;
   try {
     const result = await window.visorgit.removeSavedWorktree(path);
+    if (result.canceled) return;
     showWorktreeError(result.error);
     if (result.repositories) renderSavedWorktrees(result.repositories);
   } catch {

@@ -1,6 +1,7 @@
 const { execFile } = require('node:child_process');
 const { createHash } = require('node:crypto');
-const { join, posix } = require('node:path');
+const { lstat } = require('node:fs/promises');
+const { join, posix, win32 } = require('node:path');
 const { promisify } = require('node:util');
 const { parseStatus } = require('./git-status');
 const { parseDiff } = require('./git-diff');
@@ -12,6 +13,11 @@ const wslLaunchers = ['System32', 'Sysnative'].map((directory) => join(windows, 
 if (process.env.LOCALAPPDATA) {
   wslLaunchers.push(join(process.env.LOCALAPPDATA, 'Microsoft', 'WindowsApps', 'wsl.exe'));
 }
+const nativeGitLaunchers = [...new Set([
+  ...[process.env.ProgramFiles, process.env['ProgramFiles(x86)']].filter(Boolean).map((directory) => win32.join(directory, 'Git', 'cmd')),
+  ...(process.env.PATH ?? '').split(';').map((directory) => directory.replace(/^"|"$/g, '')),
+].filter((directory) => /^[a-z]:[\\/]/i.test(directory)).map((directory) => win32.join(directory, 'git.exe')))];
+const gitOptions = { encoding: 'buffer', windowsHide: true, timeout: 30_000, maxBuffer: 32 * 1024 * 1024 };
 
 function normalizeWorktreePath(value) {
   if (typeof value !== 'string' || value.includes('\0')) return undefined;
@@ -39,17 +45,11 @@ function normalizeWindowsDrivePath(value) {
 
 async function runInWsl(args, acceptChanges = false) {
   const command = ['-d', distribution, '--exec', 'env', 'LC_ALL=C', ...args];
-  const options = {
-    encoding: 'buffer',
-    windowsHide: true,
-    timeout: 30_000,
-    maxBuffer: 32 * 1024 * 1024,
-  };
 
   let missingLauncher;
   for (const launcher of wslLaunchers) {
     try {
-      const { stdout } = await run(launcher, command, options);
+      const { stdout } = await run(launcher, command, gitOptions);
       return stdout;
     } catch (error) {
       if (acceptChanges && error.code === 1 && (error.stdout.length || !error.stderr.length)) return error.stdout;
@@ -60,14 +60,9 @@ async function runInWsl(args, acceptChanges = false) {
   throw missingLauncher;
 }
 
-async function resolveWorktreePath(value) {
-  const path = normalizeWorktreePath(value);
-  if (path) return path;
-
-  const windowsPath = normalizeWindowsDrivePath(value);
-  if (!windowsPath) return undefined;
-  const converted = await runInWsl(['wslpath', '-u', windowsPath]);
-  return normalizeWorktreePath(converted.toString('utf8').trim());
+function mountedWindowsPath(path) {
+  const drive = /^\/mnt\/([a-z])(?:\/(.*))?$/i.exec(path ?? '');
+  return drive && normalizeWindowsDrivePath(`${drive[1]}:/${drive[2] ?? ''}`);
 }
 
 function absoluteFilePath(worktreePath, relativePath) {
@@ -82,14 +77,27 @@ async function openInCode(path) {
 }
 
 async function windowsPath(path) {
+  const native = mountedWindowsPath(path);
+  if (native) return native;
   const stdout = await runInWsl(['wslpath', '-w', path]);
   return stdout.toString('utf8').replace(/\n$/, '');
 }
 
-function git(path, args, acceptChanges = false, environment = []) {
-  return runInWsl([
-    ...environment, 'git', '--no-optional-locks', '--literal-pathspecs', '-c', 'core.fsmonitor=false', '-C', path, ...args,
-  ], acceptChanges);
+async function git(repo, args, acceptChanges = false, environment = []) {
+  const command = ['--no-optional-locks', '--literal-pathspecs', '-c', 'core.fsmonitor=false', '-C', repo.nativePath ?? repo.path, ...args];
+  if (!repo.nativePath) return runInWsl([...environment, 'git', ...command], acceptChanges);
+
+  const env = { ...process.env, LC_ALL: 'C' };
+  for (const assignment of environment) {
+    const separator = assignment.indexOf('=');
+    env[assignment.slice(0, separator)] = assignment.slice(separator + 1);
+  }
+  try {
+    return (await run(repo.gitExe, command, { ...gitOptions, env })).stdout;
+  } catch (error) {
+    if (acceptChanges && error.code === 1 && (error.stdout.length || !error.stderr.length)) return error.stdout;
+    throw error;
+  }
 }
 
 function diffViews(file) {
@@ -103,10 +111,10 @@ function diffViews(file) {
   return views;
 }
 
-async function readPushState(path, { branch, head }) {
+async function readPushState(repo, { branch, head }) {
   if (!branch || !head) return null;
   const localRef = `refs/heads/${branch}`;
-  const info = await git(path, [
+  const info = await git(repo, [
     'for-each-ref', '--format=%(upstream:remotename)%00%(upstream:remoteref)%00%(upstream)', localRef,
   ]);
   const [upstreamRemote, upstreamRef, trackingRef] = info.toString('utf8').trimEnd().split('\0');
@@ -116,28 +124,29 @@ async function readPushState(path, { branch, head }) {
 
   let urls;
   try {
-    urls = await git(path, ['remote', 'get-url', '--push', '--all', '--', remote]);
+    urls = await git(repo, ['remote', 'get-url', '--push', '--all', '--', remote]);
   } catch (error) {
     if (error.code === 2) return null;
     throw error;
   }
 
   const tracking = trackingRef || `refs/remotes/${remote}/${ref.slice('refs/heads/'.length)}`;
-  const remoteHead = await git(path, ['rev-parse', '--verify', '--quiet', tracking], true);
+  const remoteHead = await git(repo, ['rev-parse', '--verify', '--quiet', tracking], true);
   const publish = !remoteHead.length;
-  const counts = publish ? null : await git(path, ['rev-list', '--left-right', '--count', `${head}...${remoteHead.toString().trim()}`]);
+  const counts = publish ? null : await git(repo, ['rev-list', '--left-right', '--count', `${head}...${remoteHead.toString().trim()}`]);
   const [ahead, behind] = counts ? counts.toString().trim().split(/\s+/).map(Number) : [null, 0];
   const key = createHash('sha256').update(JSON.stringify([remote, ref, tracking, Boolean(upstreamRemote), urls.toString()])).digest('hex');
   return { remote, ref, tracking, key, ahead, behind, publish, setUpstream: !upstreamRemote };
 }
 
-async function fetchBranch({ path, push }) {
+async function fetchBranch(repo) {
+  const { push } = repo;
   if (!push?.tracking.startsWith('refs/remotes/')) {
     return { error: 'No se pudo localizar la referencia remota de seguimiento de esta rama.' };
   }
 
   try {
-    await git(path, [
+    await git(repo, [
       'fetch', '--no-tags', '--no-prune', '--no-recurse-submodules', '--no-auto-maintenance', '--no-write-fetch-head', '--refmap=',
       '--', push.remote, `+${push.ref}:${push.tracking}`,
     ], false, ['GIT_TERMINAL_PROMPT=0', 'GIT_ASKPASS=/bin/false', 'GCM_INTERACTIVE=Never', 'SSH_ASKPASS_REQUIRE=never']);
@@ -150,50 +159,71 @@ async function fetchBranch({ path, push }) {
         : 'No se pudo consultar la rama remota. Revisa la conexión, el acceso y el destino.' };
     }
   }
-  return openWorktree(path);
+  return readWorktree(repo);
 }
 
-async function openWorktree(path) {
-  const windowsInput = normalizeWindowsDrivePath(path);
-  const inputPath = typeof path === 'string' ? path.trim() : '';
-  try {
-    path = await resolveWorktreePath(path);
-  } catch (error) {
-    if (error.code === 'ENOENT') return { error: 'El visor no pudo iniciar wsl.exe.', normalizedPath: inputPath };
-    if (error.killed) return { error: 'WSL tardó demasiado en responder.', normalizedPath: inputPath };
-    if (windowsInput) return { error: 'No se pudo convertir la ruta de Windows a Ubuntu WSL.', normalizedPath: inputPath };
-    return { error: 'No se pudo normalizar la ruta del árbol de trabajo.', normalizedPath: inputPath };
-  }
-  if (!path) {
+const rootArgs = ['rev-parse', '--is-inside-work-tree', '--show-prefix'];
+
+async function openWorktree(inputPath) {
+  const windowsInput = normalizeWindowsDrivePath(inputPath);
+  let path = normalizeWorktreePath(inputPath);
+  if (!path && !windowsInput) {
     return { error: 'Ingresa una ruta POSIX de Ubuntu WSL, una ruta de red de Ubuntu o una ruta absoluta de Windows.' };
   }
 
-  let location;
-  try {
-    location = await git(path, ['rev-parse', '--is-inside-work-tree', '--show-prefix']);
-  } catch (error) {
-    if (error.code === 'ENOENT') return { error: 'El visor no pudo iniciar wsl.exe.', normalizedPath: path };
-    if (error.killed) return { error: 'WSL tardó demasiado en responder.', normalizedPath: path };
-    return { error: 'No se pudo acceder a la ruta con Git en Ubuntu WSL.', normalizedPath: path };
+  const nativePath = windowsInput || mountedWindowsPath(path);
+  if (nativePath) {
+    const canonical = path ?? `/mnt/${nativePath[0].toLowerCase()}/${nativePath.slice(3).replace(/\\/g, '/')}`.replace(/\/$/, '');
+    for (const gitExe of nativeGitLaunchers) {
+      const repo = { path: canonical, nativePath, gitExe };
+      try {
+        const location = await git(repo, rootArgs);
+        return readWorktree(repo, location);
+      } catch (error) {
+        if (error.code !== 'ENOENT') break;
+      }
+    }
   }
 
-  if (location.toString('utf8') !== 'true\n\n') {
+  if (windowsInput) {
+    try {
+      path = normalizeWorktreePath((await runInWsl(['wslpath', '-u', windowsInput])).toString('utf8').trim());
+    } catch {
+      return { error: 'No se pudo abrir la ruta con Git para Windows ni convertirla a Ubuntu WSL.', normalizedPath: windowsInput };
+    }
+  }
+  if (!path) return { error: 'No se pudo normalizar la ruta del árbol de trabajo.' };
+  return readWorktree({ path });
+}
+
+async function readWorktree(repo, verifiedLocation) {
+  const { path, nativePath, gitExe } = repo;
+  let location;
+  try {
+    location = verifiedLocation ?? await git(repo, rootArgs);
+  } catch (error) {
+    if (error.killed) return { error: 'Git tardó demasiado en responder.', normalizedPath: path };
+    if (error.code === 'ENOENT' && !nativePath) return { error: 'El visor no pudo iniciar wsl.exe.', normalizedPath: path };
+    return { error: 'No se pudo acceder a la ruta con Git.', normalizedPath: path };
+  }
+
+  if (location.toString('utf8').replace(/\r\n/g, '\n') !== 'true\n\n') {
     return { error: 'Ingresa la ruta de la raíz del árbol de trabajo Git.', normalizedPath: path };
   }
 
   try {
-    const stdout = await git(path, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all']);
+    const stdout = await git(repo, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all']);
     const status = parseStatus(stdout);
     for (const file of status.files) file.views = diffViews(file);
-    const push = await readPushState(path, status).catch(() => null);
-    return { path, ...status, push };
+    const push = await readPushState(repo, status).catch(() => null);
+    return { path, nativePath, gitExe, ...status, push };
   } catch (error) {
     if (error.killed) return { error: 'Git tardó demasiado en leer los cambios.', normalizedPath: path };
     return { error: 'No se pudo leer el estado de Git en este árbol de trabajo.', normalizedPath: path };
   }
 }
 
-async function readDiff(path, file, view, fingerprintOnly) {
+async function readDiff(repo, file, view, fingerprintOnly) {
   if (!file?.views.includes(view)) return { error: 'El estado seleccionado ya no está disponible.' };
   if (file.unsupportedPath) return { error: 'La ruta del archivo no se puede representar en UTF-8.' };
   if (view === 'untracked' && file.path.endsWith('/')) {
@@ -214,7 +244,7 @@ async function readDiff(path, file, view, fingerprintOnly) {
   }
 
   try {
-    const { hunks, binary, fingerprint } = parseDiff(await git(path, args, untracked), fingerprintOnly);
+    const { hunks, binary, fingerprint } = parseDiff(await git(repo, args, untracked), fingerprintOnly);
     if (fingerprintOnly) return { fingerprint };
     if (hunks.length) return { hunks, fingerprint };
     if (binary) return { fingerprint, message: 'Archivo binario. Git no ofrece un diff de texto.' };
@@ -231,20 +261,29 @@ function canDiscard(worktree, file) {
     (file.indexStatus || file.worktreeStatus));
 }
 
+async function nativeFileInfo(repo, relativePath) {
+  try {
+    return await lstat(win32.join(repo.nativePath, relativePath));
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
+  }
+}
+
 async function discardChanges(worktree, file) {
   if (!canDiscard(worktree, file)) return { error: 'Este archivo ya no se puede restaurar.' };
   const { path, head } = worktree;
   const name = file.path;
 
   try {
-    const tree = await git(path, ['ls-tree', '-z', head, '--', name]);
+    const tree = await git(worktree, ['ls-tree', '-z', head, '--', name]);
     const [entry, terminator, ...extra] = tree.toString('utf8').split('\0');
     if (!/^(100(644|755)|120000) blob /.test(entry) || entry.slice(entry.indexOf('\t') + 1) !== name ||
         terminator !== '' || extra.length) {
       return { error: 'El último commit debe contener esta ruta como archivo.' };
     }
 
-    const index = await git(path, ['ls-files', '--stage', '-z', '--', name]);
+    const index = await git(worktree, ['ls-files', '--stage', '-z', '--', name]);
     const paths = index.toString('utf8').split('\0').filter(Boolean).map((line) => line.slice(line.indexOf('\t') + 1));
     if (paths.some((entryPath) => entryPath !== name)) {
       return { error: 'La ruta contiene otros archivos en el índice.' };
@@ -252,22 +291,29 @@ async function discardChanges(worktree, file) {
 
     const parents = [];
     for (let parent = posix.dirname(name); parent !== '.'; parent = posix.dirname(parent)) {
-      parents.push(`${path}/${parent}`);
+      parents.push(parent);
     }
-    try {
+    const occupied = { error: 'Otra carpeta, archivo o enlace ocupa esta ruta. El visor no puede restaurarla.' };
+    if (worktree.nativePath) {
+      for (const parent of parents.reverse()) {
+        const info = await nativeFileInfo(worktree, parent);
+        if (info && (!info.isDirectory() || info.isSymbolicLink())) return occupied;
+      }
+      if ((await nativeFileInfo(worktree, name))?.isDirectory()) return occupied;
+    } else try {
       await runInWsl(['sh', '-c', `
         if [ -d "$1" ] && [ ! -L "$1" ]; then exit 3; fi
         shift
         for parent do
           if [ -L "$parent" ] || { [ -e "$parent" ] && [ ! -d "$parent" ]; }; then exit 3; fi
         done
-      `, 'verify-path', `${path}/${name}`, ...parents]);
+      `, 'verify-path', `${path}/${name}`, ...parents.map((parent) => `${path}/${parent}`)]);
     } catch (error) {
       if (error.code !== 3) throw error;
-      return { error: 'Otra carpeta, archivo o enlace ocupa esta ruta. El visor no puede restaurarla.' };
+      return occupied;
     }
 
-    await git(path, ['restore', `--source=${head}`, '--staged', '--worktree', '--no-recurse-submodules', '--', name]);
+    await git(worktree, ['restore', `--source=${head}`, '--staged', '--worktree', '--no-recurse-submodules', '--', name]);
     return {};
   } catch (error) {
     if (error.killed) return { error: 'Git tardó demasiado al intentar restaurar el archivo.' };
@@ -281,7 +327,7 @@ function canCommitFile(file) {
 
 async function commitFiles(worktree, fileIds, message) {
   const { path } = worktree;
-  const current = await openWorktree(path);
+  const current = await readWorktree(worktree);
   if (current.error) return { error: current.error };
   if (!current.branch || current.branch !== worktree.branch || current.head !== worktree.head) {
     return { error: 'La rama o el último commit cambió. Actualiza la lista y vuelve a intentarlo.' };
@@ -306,18 +352,23 @@ async function commitFiles(worktree, fileIds, message) {
 
   try {
     for (const source of renamedSources) {
+      const recreated = { error: 'La ruta de origen de un renombre volvió a aparecer. Revisa qué archivos quieres incluir.' };
+      if (current.nativePath) {
+        if (await nativeFileInfo(current, source)) return recreated;
+        continue;
+      }
       const absolute = absoluteFilePath(path, source);
       try {
         await runInWsl(['test', '!', '-e', absolute, '-a', '!', '-L', absolute]);
       } catch (error) {
         if (error.code !== 1) throw error;
-        return { error: 'La ruta de origen de un renombre volvió a aparecer. Revisa qué archivos quieres incluir.' };
+        return recreated;
       }
     }
 
     const newPaths = selected.filter(({ untracked }) => untracked).map((file) => file.path);
-    if (newPaths.length) await git(path, ['add', '--intent-to-add', '--', ...newPaths]);
-    await git(path, ['commit', '--only', '-m', message, '--', ...commitPaths]);
+    if (newPaths.length) await git(current, ['add', '--intent-to-add', '--', ...newPaths]);
+    await git(current, ['commit', '--only', '-m', message, '--', ...commitPaths]);
     return { branch: current.branch };
   } catch (error) {
     return {
@@ -329,8 +380,7 @@ async function commitFiles(worktree, fileIds, message) {
 }
 
 async function pushBranch(worktree) {
-  const { path } = worktree;
-  const current = await openWorktree(path);
+  const current = await readWorktree(worktree);
   if (current.error) return { error: current.error };
   function matchesTarget({ push, branch, head }) {
     return push && branch === worktree.branch && head === worktree.head && push.key === worktree.push?.key;
@@ -352,7 +402,7 @@ async function pushBranch(worktree) {
   if (!push.publish && push.ahead === 0) return { error: 'Esta rama ya no tiene commits pendientes.' };
 
   try {
-    await git(path, [
+    await git(refreshed, [
       'push', '--no-follow-tags', '--recurse-submodules=no', ...(push.setUpstream ? ['--set-upstream'] : []),
       '--', push.remote, `refs/heads/${branch}:${push.ref}`,
     ]);

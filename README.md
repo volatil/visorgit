@@ -1,17 +1,17 @@
 # visorgit
 
-Visor Git para Windows. Abre un árbol de trabajo de Ubuntu WSL y muestra su rama y los archivos con cambios preparados, pendientes o sin seguimiento.
+Visor Git para Windows. Abre árboles de trabajo de Windows y Ubuntu WSL y muestra su rama y los archivos con cambios preparados, pendientes o sin seguimiento.
 
 ## Ejecutar en Windows
 
-Se necesita Node.js 22.12 o superior, npm y una distribución WSL llamada `Ubuntu` con Git instalado. Ejecuta estos comandos en PowerShell desde este repositorio.
+Se necesita Node.js 22.12 o superior y npm. Para repositorios en unidades de Windows, instala Git para Windows. Para repositorios de WSL, se necesita una distribución llamada `Ubuntu` con Git instalado. Ejecuta estos comandos en PowerShell desde este repositorio.
 
 ```powershell
 npm ci
 npm start
 ```
 
-Pulsa **Agregar repositorio** y selecciona la carpeta raíz del worktree. Puedes navegar por las carpetas de Windows o escribir una ruta de Ubuntu en la barra de direcciones del selector, como `\\wsl.localhost\Ubuntu\home\paulo\proyecto`. Visor Git lee ambas ubicaciones desde Ubuntu WSL. Si un archivo tiene cambios tanto preparados como pendientes, la misma fila muestra ambos estados.
+Pulsa **Agregar repositorio** y selecciona la carpeta raíz del worktree. Puedes navegar por las carpetas de Windows o escribir una ruta de Ubuntu en la barra de direcciones del selector, como `\\wsl.localhost\Ubuntu\home\paulo\proyecto`. Visor Git intenta usar Git para Windows en las unidades de Windows y recurre a Git de Ubuntu cuando la instalación nativa no está disponible o no reconoce el worktree. Si un archivo tiene cambios tanto preparados como pendientes, la misma fila muestra ambos estados.
 
 Los worktrees se guardan automáticamente al abrirlos. En **Repositorios guardados** aparecen agrupados por el nombre de su carpeta final. Al seleccionar una ruta se cargan sus cambios. Al seleccionar un grupo, como **tag_navidad · 3 worktrees**, se cargan los cambios de todos sus worktrees. La flecha junto al selector abre el menú con **Agregar repositorio**, **Renombrar repositorio** y **Remover repositorio**. Remover un repositorio quita su entrada de la lista.
 
