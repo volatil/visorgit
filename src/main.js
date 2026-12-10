@@ -373,9 +373,11 @@ app.whenReady().then(async () => {
     try {
       const confirmed = await showAppDialog({
         title: 'Descartar cambios',
-        message: '¿Descartar los cambios de este archivo?',
-        detail: `${file.path}\n\nSe restaurará la versión del último commit. Se perderán sus cambios preparados y pendientes.`,
-        action: 'Descartar cambios',
+        message: file.untracked ? '¿Eliminar este archivo sin seguimiento?' : '¿Descartar los cambios de este archivo?',
+        detail: `${file.path}\n\n${file.untracked
+          ? 'Se eliminará del disco y Git no tiene una versión para restaurarlo.'
+          : 'Se restaurará la versión del último commit. Se perderán sus cambios preparados y pendientes.'}`,
+        action: file.untracked ? 'Eliminar archivo' : 'Descartar cambios',
         confirm: true,
       });
       if (!confirmed || session !== latestOpen) return;
@@ -383,10 +385,15 @@ app.whenReady().then(async () => {
       const current = await openWorktree(path);
       if (session !== latestOpen) return;
       if (current.error) result = current;
-      else if (current.head !== active.head || current.gitExe !== active.gitExe) {
-        result = { error: 'El último commit o la instalación de Git cambió. Vuelve a seleccionar el archivo.' };
+      else if (current.branch !== active.branch || current.head !== active.head || current.gitExe !== active.gitExe) {
+        result = { error: 'La rama, el último commit o la instalación de Git cambió. Vuelve a seleccionar el archivo.' };
       }
-      else result = await discardChanges(current, current.files.find(({ id }) => id === fileId));
+      else {
+        const refreshedFile = current.files.find(({ id }) => id === fileId);
+        result = refreshedFile
+          ? await discardChanges(current, refreshedFile)
+          : { error: 'El archivo ya no aparece como cambio. Actualiza la lista e inténtalo otra vez.' };
+      }
     } catch {
       result = { error: 'No se pudo descartar el cambio.' };
     } finally {

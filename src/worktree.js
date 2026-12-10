@@ -1,6 +1,6 @@
 const { execFile } = require('node:child_process');
 const { createHash } = require('node:crypto');
-const { lstat } = require('node:fs/promises');
+const { lstat, unlink } = require('node:fs/promises');
 const { join, posix, win32 } = require('node:path');
 const { promisify } = require('node:util');
 const { parseStatus } = require('./git-status');
@@ -270,9 +270,20 @@ async function readDiff(repo, file, view, fingerprintOnly) {
   }
 }
 
+function isSafeRepoRelativePath(path) {
+  return typeof path === 'string' && path.length > 0 && !path.includes('\0') && !path.startsWith('/') &&
+    !/^[a-z]:/i.test(path) && !path.split('/').some((part) => !part || part === '.' || part === '..');
+}
+
 function canDiscard(worktree, file) {
-  return Boolean(worktree.head && file && !file.unsupportedPath && !file.untracked &&
-    !file.conflict && !file.submodule && !file.originalPath && file.indexStatus !== 'A' && file.worktreeStatus !== 'A' &&
+  const unsafeWindowsPath = worktree.nativePath &&
+    (file?.path?.includes('\\') || file?.path?.split('/').some((part) => part.includes(':')));
+  if (!file || !isSafeRepoRelativePath(file.path) || file.unsupportedPath || file.conflict ||
+      file.submodule || file.originalPath || file.path.endsWith('/') || unsafeWindowsPath) {
+    return false;
+  }
+  if (file.untracked) return true;
+  return Boolean(worktree.head && file.indexStatus !== 'A' && file.worktreeStatus !== 'A' &&
     (file.indexStatus || file.worktreeStatus));
 }
 
@@ -285,8 +296,55 @@ async function nativeFileInfo(repo, relativePath) {
   }
 }
 
+async function discardUntrackedFile(worktree, name) {
+  const { path } = worktree;
+  const parents = [];
+  for (let parent = posix.dirname(name); parent !== '.'; parent = posix.dirname(parent)) {
+    parents.push(parent);
+  }
+
+  try {
+    if (worktree.nativePath) {
+      for (const parent of parents.reverse()) {
+        const info = await nativeFileInfo(worktree, parent);
+        if (!info || !info.isDirectory() || info.isSymbolicLink()) {
+          return { error: 'La ruta del archivo cambió o contiene una carpeta o enlace inesperado.' };
+        }
+      }
+
+      const info = await nativeFileInfo(worktree, name);
+      if (!info) return { error: 'El archivo ya no existe. Actualiza la lista e inténtalo otra vez.' };
+      if (info.isDirectory() && !info.isSymbolicLink()) {
+        return { error: 'El visor solo puede eliminar archivos sin seguimiento, no carpetas.' };
+      }
+      await unlink(win32.join(worktree.nativePath, name));
+      return {};
+    }
+
+    const target = absoluteFilePath(path, name);
+    await runInWsl(['sh', '-c', `
+      target=$1
+      shift
+      for parent do
+        if [ -L "$parent" ] || [ ! -d "$parent" ]; then exit 3; fi
+      done
+      if [ ! -e "$target" ] && [ ! -L "$target" ]; then exit 4; fi
+      if [ -d "$target" ] && [ ! -L "$target" ]; then exit 3; fi
+    `, 'verify-untracked-file', target, ...parents.reverse().map((parent) => absoluteFilePath(path, parent))]);
+    await runInWsl(['rm', '--', target]);
+    return {};
+  } catch (error) {
+    if (error.code === 3) return { error: 'El visor solo puede eliminar archivos sin seguimiento, no carpetas ni rutas con enlaces en sus directorios.' };
+    if (error.code === 4) return { error: 'El archivo ya no existe. Actualiza la lista e inténtalo otra vez.' };
+    if (error.killed) return { error: 'La operación tardó demasiado al intentar eliminar el archivo.' };
+    return { error: 'No se pudo eliminar el archivo sin seguimiento.' };
+  }
+}
+
 async function discardChanges(worktree, file) {
-  if (!canDiscard(worktree, file)) return { error: 'Este archivo ya no se puede restaurar.' };
+  if (!canDiscard(worktree, file)) return { error: 'Este archivo ya no se puede descartar.' };
+  if (file.untracked) return discardUntrackedFile(worktree, file.path);
+
   const { path, head } = worktree;
   const name = file.path;
 
