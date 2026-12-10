@@ -2,7 +2,7 @@ const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net, 
 const { stat } = require('node:fs/promises');
 const { join, posix } = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { openWorktree, readDiff, canDiscard, discardChanges, commitAndPush, absoluteFilePath, openInCode, windowsPath } = require('./worktree');
+const { openWorktree, readDiff, canDiscard, discardChanges, commitFiles, pushBranch, absoluteFilePath, openInCode, windowsPath } = require('./worktree');
 const {
   addSavedWorktree,
   findSavedWorktreeGroup,
@@ -67,7 +67,7 @@ app.whenReady().then(async () => {
 
   let latestOpen = 0;
   let discarding = false;
-  let pushing = false;
+  let writing = false;
   function activeWorktreeMap(members) {
     return new Map(members.filter(({ error }) => !error).map((member) => [member.path, member]));
   }
@@ -76,7 +76,7 @@ app.whenReady().then(async () => {
     if (!isAppWindow(event)) {
       return { error: 'No se pudo abrir el árbol de trabajo desde esta ventana.' };
     }
-    if (pushing) return { error: 'Espera a que termine el push.' };
+    if (writing) return { error: 'Espera a que termine la operación en curso.' };
     const request = ++latestOpen;
     const selection = { type: 'worktree', worktrees: [] };
     activeSelection = selection;
@@ -103,7 +103,7 @@ app.whenReady().then(async () => {
     if (!isAppWindow(event) || typeof groupName !== 'string') {
       return { error: 'No se pudo abrir el grupo desde esta ventana.' };
     }
-    if (pushing) return { error: 'Espera a que termine el push.' };
+    if (writing) return { error: 'Espera a que termine la operación en curso.' };
     const worktrees = findSavedWorktreeGroup(savedWorktrees, groupName);
     if (!worktrees) return { error: 'El grupo ya no contiene varios worktrees guardados.' };
 
@@ -190,9 +190,22 @@ app.whenReady().then(async () => {
     return readDiff(path, file, view, fingerprintOnly === true);
   });
 
-  ipcMain.handle('worktree:push', async (event, selections, message) => {
-    if (!isAppWindow(event)) return { error: 'No se pudo iniciar el push desde esta ventana.' };
-    if (pushing || discarding) return { error: 'Espera a que termine la operación en curso.' };
+  async function writeWorktrees(worktrees, write) {
+    writing = true;
+    try {
+      const results = [];
+      for (const worktree of worktrees) {
+        results.push({ path: worktree.path, ...await write(worktree) });
+      }
+      return { results };
+    } finally {
+      writing = false;
+    }
+  }
+
+  ipcMain.handle('worktree:commit', (event, selections, message) => {
+    if (!isAppWindow(event)) return { error: 'No se pudo iniciar el commit desde esta ventana.' };
+    if (writing || discarding) return { error: 'Espera a que termine la operación en curso.' };
     if (!Array.isArray(selections) || !selections.length ||
         typeof message !== 'string' || !message.trim() || message.length > 500 || message.includes('\0')) {
       return { error: 'Selecciona archivos y escribe un mensaje para el commit.' };
@@ -208,17 +221,25 @@ app.whenReady().then(async () => {
       worktrees.get(worktree).add(selection.id);
     }
 
-    pushing = true;
-    try {
-      const results = [];
-      for (const [worktree, ids] of worktrees) {
-        const result = await commitAndPush(worktree, [...ids], message.trim());
-        results.push({ path: worktree.path, ...result });
-      }
-      return { results };
-    } finally {
-      pushing = false;
+    return writeWorktrees(worktrees.keys(), (worktree) => commitFiles(worktree, [...worktrees.get(worktree)], message.trim()));
+  });
+
+  ipcMain.handle('worktree:push', (event, selections) => {
+    if (!isAppWindow(event)) return { error: 'No se pudo iniciar el push desde esta ventana.' };
+    if (writing || discarding) return { error: 'Espera a que termine la operación en curso.' };
+    if (!Array.isArray(selections) || !selections.length || selections.length > activeWorktrees.size) {
+      return { error: 'Selecciona las ramas que quieres pushear.' };
     }
+    const worktrees = new Set();
+    for (const selection of selections) {
+      const worktree = activeWorktrees.get(selection?.path);
+      if (!worktree?.push || worktree.branch !== selection.branch || worktree.head !== selection.head ||
+          worktree.push.key !== selection.key || (!worktree.push.publish && !worktree.push.ahead)) {
+        return { error: 'La rama o su destino cambió. Revisa la selección y vuelve a intentarlo.' };
+      }
+      worktrees.add(worktree);
+    }
+    return writeWorktrees(worktrees, pushBranch);
   });
 
   function showFileError(message) {
@@ -234,7 +255,7 @@ app.whenReady().then(async () => {
   }
 
   async function confirmDiscard(session, path, fileId) {
-    if (discarding || pushing || session !== latestOpen) return;
+    if (discarding || writing || session !== latestOpen) return;
     const active = activeWorktrees.get(path);
     const file = active?.files.find(({ id }) => id === fileId);
     if (!active || !canDiscard(active, file)) return;
@@ -307,7 +328,7 @@ app.whenReady().then(async () => {
       { type: 'separator' },
       {
         label: 'Descartar cambios',
-        enabled: !discarding && !pushing && canDiscard(worktree, file),
+        enabled: !discarding && !writing && canDiscard(worktree, file),
         click: () => { void confirmDiscard(session, path, fileId); },
       },
     ]).popup({ window });

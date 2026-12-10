@@ -1,4 +1,5 @@
 const { execFile } = require('node:child_process');
+const { createHash } = require('node:crypto');
 const { join, posix } = require('node:path');
 const { promisify } = require('node:util');
 const { parseStatus } = require('./git-status');
@@ -102,6 +103,33 @@ function diffViews(file) {
   return views;
 }
 
+async function readPushState(path, { branch, head }) {
+  if (!branch || !head) return null;
+  const localRef = `refs/heads/${branch}`;
+  const info = await git(path, [
+    'for-each-ref', '--format=%(upstream:remotename)%00%(upstream:remoteref)%00%(upstream)', localRef,
+  ]);
+  const [upstreamRemote, upstreamRef, trackingRef] = info.toString('utf8').trimEnd().split('\0');
+  const remote = upstreamRemote || 'origin';
+  const ref = upstreamRef || localRef;
+  if (remote === '.' || !ref.startsWith('refs/heads/')) return null;
+
+  let urls;
+  try {
+    urls = await git(path, ['remote', 'get-url', '--push', '--all', '--', remote]);
+  } catch (error) {
+    if (error.code === 2) return null;
+    throw error;
+  }
+
+  const tracking = trackingRef || `refs/remotes/${remote}/${ref.slice('refs/heads/'.length)}`;
+  const remoteHead = await git(path, ['rev-parse', '--verify', '--quiet', tracking], true);
+  const publish = !remoteHead.length;
+  const ahead = publish ? null : Number(await git(path, ['rev-list', '--count', `${remoteHead.toString().trim()}..${head}`]));
+  const key = createHash('sha256').update(JSON.stringify([remote, ref, tracking, Boolean(upstreamRemote), urls.toString()])).digest('hex');
+  return { remote, ref, key, ahead, publish, setUpstream: !upstreamRemote };
+}
+
 async function openWorktree(path) {
   const windowsInput = normalizeWindowsDrivePath(path);
   const inputPath = typeof path === 'string' ? path.trim() : '';
@@ -134,7 +162,8 @@ async function openWorktree(path) {
     const stdout = await git(path, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all']);
     const status = parseStatus(stdout);
     for (const file of status.files) file.views = diffViews(file);
-    return { path, ...status };
+    const push = await readPushState(path, status).catch(() => null);
+    return { path, ...status, push };
   } catch (error) {
     if (error.killed) return { error: 'Git tardó demasiado en leer los cambios.', normalizedPath: path };
     return { error: 'No se pudo leer el estado de Git en este árbol de trabajo.', normalizedPath: path };
@@ -227,7 +256,7 @@ function canCommitFile(file) {
   return Boolean(file && !file.conflict && !file.submodule && !file.unsupportedPath && !file.path.endsWith('/'));
 }
 
-async function commitAndPush(worktree, fileIds, message) {
+async function commitFiles(worktree, fileIds, message) {
   const { path } = worktree;
   const current = await openWorktree(path);
   if (current.error) return { error: current.error };
@@ -252,7 +281,6 @@ async function commitAndPush(worktree, fileIds, message) {
     return { error: 'La selección se cruza con otros cambios. Incluye también los archivos relacionados.' };
   }
 
-  let committed = false;
   try {
     for (const source of renamedSources) {
       const absolute = absoluteFilePath(path, source);
@@ -264,32 +292,40 @@ async function commitAndPush(worktree, fileIds, message) {
       }
     }
 
-    const ref = `refs/heads/${current.branch}`;
-    const upstream = await git(path, ['for-each-ref', '--format=%(upstream:remotename)%00%(upstream:remoteref)', ref]);
-    const [remote, destination] = upstream.toString('utf8').trimEnd().split('\0');
-    const pushRemote = remote || 'origin';
-    const pushRef = destination || ref;
-    if (pushRemote === '.' || !pushRef.startsWith('refs/heads/')) {
-      return { error: 'Configura una rama remota de seguimiento para poder hacer push.' };
-    }
-    await git(path, ['remote', 'get-url', '--push', '--', pushRemote]);
-
     const newPaths = selected.filter(({ untracked }) => untracked).map((file) => file.path);
     if (newPaths.length) await git(path, ['add', '--intent-to-add', '--', ...newPaths]);
     await git(path, ['commit', '--only', '-m', message, '--', ...commitPaths]);
-    committed = true;
-    await git(path, [
-      'push', '--no-follow-tags', '--recurse-submodules=no', ...(remote ? [] : ['--set-upstream']),
-      '--', pushRemote, `${ref}:${pushRef}`,
-    ]);
-    return { committed, branch: current.branch };
+    return { branch: current.branch };
   } catch (error) {
     return {
-      committed,
       error: error.killed
         ? 'Git tardó demasiado. Revisa el estado de la rama antes de volver a intentarlo.'
-        : committed ? 'Commit creado. Git rechazó el push. Revisa el acceso a la rama remota.' :
-          'No se pudo crear el commit. Revisa el estado y la configuración de Git.',
+        : 'No se pudo crear el commit. Revisa el estado y la configuración de Git.',
+    };
+  }
+}
+
+async function pushBranch(worktree) {
+  const { path } = worktree;
+  const current = await openWorktree(path);
+  if (current.error) return { error: current.error };
+  const { push, branch, head } = current;
+  if (!push || branch !== worktree.branch || head !== worktree.head || push.key !== worktree.push?.key) {
+    return { error: 'La rama, sus commits o el destino del push cambiaron. Revisa la selección y vuelve a intentarlo.' };
+  }
+  if (!push.publish && push.ahead === 0) return { error: 'Esta rama ya no tiene commits pendientes.' };
+
+  try {
+    await git(path, [
+      'push', '--no-follow-tags', '--recurse-submodules=no', ...(push.setUpstream ? ['--set-upstream'] : []),
+      '--', push.remote, `refs/heads/${branch}:${push.ref}`,
+    ]);
+    return { branch };
+  } catch (error) {
+    return {
+      error: error.killed
+        ? 'Git tardó demasiado. Revisa el estado de la rama antes de volver a intentarlo.'
+        : 'No se pudo hacer push. Los commits siguen en la rama local. Revisa el estado y el acceso al remoto.',
     };
   }
 }
@@ -300,7 +336,8 @@ module.exports = {
   canDiscard,
   discardChanges,
   canCommitFile,
-  commitAndPush,
+  commitFiles,
+  pushBranch,
   absoluteFilePath,
   openInCode,
   windowsPath,

@@ -8,10 +8,15 @@ const changesTitle = document.querySelector('#changes-title');
 const message = document.querySelector('#message');
 const errorMessage = document.querySelector('#error');
 const files = document.querySelector('#files');
-const pushForm = document.querySelector('#push-form');
+const commitForm = document.querySelector('#commit-form');
 const commitMessage = document.querySelector('#commit-message');
+const commitButton = document.querySelector('#commit');
 const pushButton = document.querySelector('#push');
 const pushStatus = document.querySelector('#push-status');
+const pushDialog = document.querySelector('#push-dialog');
+const pushBranchesForm = document.querySelector('#push-branches-form');
+const pushBranches = document.querySelector('#push-branches');
+const confirmPushButton = document.querySelector('#confirm-push');
 const savedRepositories = document.querySelector('#saved-repos');
 const renameSavedButton = document.querySelector('#rename-saved');
 const removeSavedButton = document.querySelector('#remove-saved');
@@ -23,12 +28,11 @@ const cancelRenameButton = document.querySelector('#cancel-rename');
 const saveRenameButton = document.querySelector('#save-rename');
 
 let worktreeSession;
-let refreshing = false;
-let refreshAgain = false;
+let refreshQueue = Promise.resolve();
 let savedRepositoriesRevision = 0;
 let savedWorktrees = [];
 let activeView;
-let pushing = false;
+let writing = false;
 let checkedFiles = new Set();
 
 const changes = {
@@ -104,7 +108,7 @@ function prepareWorktreeOpen(messageText) {
   files.replaceChildren();
   checkedFiles.clear();
   showPushStatus();
-  updatePushButton();
+  updateGitButtons();
   resetDiff();
   message.textContent = messageText;
   message.hidden = false;
@@ -114,6 +118,7 @@ function finishWorktreeOpen() {
   pathInput.readOnly = false;
   openButton.disabled = false;
   updateSavedWorktreeButtons();
+  updateGitButtons();
 }
 
 savedRepositories.addEventListener('change', () => {
@@ -231,7 +236,7 @@ function renderFile(file, worktreePath, worktreeLabel = '', showWorktreeContext 
     checkbox.dataset.path = worktreePath;
     checkbox.dataset.id = file.id;
     checkbox.checked = checkedFiles.has(fileSelectionKey(checkbox));
-    checkbox.disabled = pushing;
+    checkbox.disabled = writing;
     checkbox.setAttribute('aria-label', `Incluir ${file.path} en el commit`);
     row.prepend(checkbox);
   }
@@ -242,9 +247,15 @@ function fileSelectionKey(checkbox) {
   return JSON.stringify([checkbox.dataset.path, checkbox.dataset.id]);
 }
 
-function updatePushButton() {
+function pendingBranches() {
+  return (activeView?.members ?? []).filter(({ push }) => push && (push.publish || push.ahead > 0));
+}
+
+function updateGitButtons() {
   checkedFiles = new Set([...files.querySelectorAll('.commit-file:checked')].map(fileSelectionKey));
-  pushButton.disabled = pushing || !checkedFiles.size;
+  const busy = writing || openButton.disabled;
+  commitButton.disabled = busy || !checkedFiles.size || !commitMessage.value.trim();
+  pushButton.disabled = busy || !pendingBranches().length;
 }
 
 function showPushStatus(text = '', error = false) {
@@ -253,52 +264,107 @@ function showPushStatus(text = '', error = false) {
   pushStatus.classList.toggle('error', error);
 }
 
-files.addEventListener('change', updatePushButton);
+files.addEventListener('change', updateGitButtons);
+commitMessage.addEventListener('input', updateGitButtons);
 
-pushForm.addEventListener('submit', async (event) => {
-  event.preventDefault();
-  if (pushButton.disabled || openButton.disabled) return;
-  const message = commitMessage.value.trim();
-  if (!message) {
-    showPushStatus('Escribe un mensaje para el commit.', true);
-    commitMessage.focus();
-    return;
-  }
-  const selections = [...files.querySelectorAll('.commit-file:checked')].map(({ dataset }) => ({
-    path: dataset.path,
-    id: dataset.id,
-  }));
-  pushing = true;
+async function runGitOperation({ working, failure, success, run, clearMessage = false }) {
+  writing = true;
   openButton.disabled = true;
   pathInput.readOnly = true;
   commitMessage.readOnly = true;
   for (const checkbox of files.querySelectorAll('.commit-file')) checkbox.disabled = true;
   updateSavedWorktreeButtons();
-  updatePushButton();
-  showPushStatus('Creando commit y haciendo push…');
+  updateGitButtons();
+  showPushStatus(working);
   try {
-    const result = await window.visorgit.pushFiles(selections, message);
+    const result = await run();
     if (result.error) {
       showPushStatus(result.error, true);
     } else {
       const failed = result.results.some(({ error }) => error);
-      if (!failed) commitMessage.value = '';
+      if (!failed && clearMessage) commitMessage.value = '';
       const lines = result.results.map(({ path, branch, error }) => {
-        const outcome = error || `Push completado en ${branch}.`;
+        const outcome = error || success(branch);
         return result.results.length > 1 ? `${path}\n${outcome}` : outcome;
       });
       showPushStatus(lines.join('\n\n'), failed);
     }
   } catch {
-    showPushStatus('No se pudo confirmar el resultado del commit y push. Revisa el estado de Git.', true);
+    showPushStatus(failure, true);
   } finally {
     await refreshWorktree();
-    pushing = false;
+    writing = false;
     commitMessage.readOnly = false;
     for (const checkbox of files.querySelectorAll('.commit-file')) checkbox.disabled = false;
-    updatePushButton();
     finishWorktreeOpen();
   }
+}
+
+commitForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (commitButton.disabled) return;
+  const message = commitMessage.value.trim();
+  const selections = [...files.querySelectorAll('.commit-file:checked')].map(({ dataset }) => ({
+    path: dataset.path,
+    id: dataset.id,
+  }));
+  void runGitOperation({
+    working: 'Creando commit local…',
+    failure: 'No se pudo confirmar el resultado del commit. Revisa el estado de Git.',
+    success: (branch) => `Commit creado en ${branch}.`,
+    run: () => window.visorgit.commitFiles(selections, message),
+    clearMessage: true,
+  });
+});
+
+function pushSelectedBranches(selections) {
+  void runGitOperation({
+    working: 'Haciendo push…',
+    failure: 'No se pudo confirmar el resultado del push. Revisa el estado de Git.',
+    success: (branch) => `Push completado en ${branch}.`,
+    run: () => window.visorgit.pushBranches(selections),
+  });
+}
+
+function pushSelection({ path, branch, head, push }) {
+  return { path, branch, head, key: push.key };
+}
+
+pushButton.addEventListener('click', () => {
+  if (pushButton.disabled) return;
+  const branches = pendingBranches();
+  if (activeView.type === 'worktree') {
+    pushSelectedBranches(branches.map(pushSelection));
+    return;
+  }
+
+  pushBranches.replaceChildren();
+  for (const worktree of branches) {
+    const label = document.createElement('label');
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.className = 'commit-file';
+    checkbox.value = JSON.stringify(pushSelection(worktree));
+    const text = document.createElement('span');
+    const { branch, path, push } = worktree;
+    text.textContent = `${branch} → ${push.remote}/${push.ref.slice('refs/heads/'.length)}\n${path}\n${pushDescription(push)}`;
+    label.append(checkbox, text);
+    pushBranches.append(label);
+  }
+  confirmPushButton.disabled = true;
+  pushDialog.showModal();
+});
+
+pushBranches.addEventListener('change', () => {
+  confirmPushButton.disabled = !pushBranches.querySelector('input:checked');
+});
+document.querySelector('#cancel-push').addEventListener('click', () => pushDialog.close());
+pushBranchesForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (confirmPushButton.disabled || writing || openButton.disabled) return;
+  const selections = [...pushBranches.querySelectorAll('input:checked')].map(({ value }) => JSON.parse(value));
+  pushDialog.close();
+  pushSelectedBranches(selections);
 });
 
 function showWorktreeError(error = '') {
@@ -308,8 +374,9 @@ function showWorktreeError(error = '') {
 
 function renderWorktree(result) {
   showWorktreeError();
+  activeView = { type: 'worktree', members: [result] };
   changesTitle.textContent = 'Archivos con cambios';
-  branchName.textContent = result.branch ?? (result.head ? `HEAD separado · ${result.head.slice(0, 7)}` : 'Sin commits');
+  branchName.textContent = worktreeBranch(result);
   branch.hidden = false;
   count.textContent = result.files.length;
   count.hidden = false;
@@ -332,7 +399,7 @@ function renderWorktree(result) {
     rows.append(row);
   }
   files.replaceChildren(rows);
-  updatePushButton();
+  updateGitButtons();
   files.scrollTop = scrollTop;
   focusedButton?.focus({ preventScroll: true });
   if (retained) retainDiffFile(retained.path, retained.path, retained.file, retained.button, false);
@@ -340,7 +407,15 @@ function renderWorktree(result) {
 }
 
 function worktreeBranch(result) {
-  return result.branch ?? (result.head ? `HEAD separado · ${result.head.slice(0, 7)}` : 'Sin commits');
+  const name = result.branch ?? (result.head ? `HEAD separado · ${result.head.slice(0, 7)}` : 'Sin commits');
+  const pending = pushDescription(result.push);
+  return pending ? `${name} · ${pending}` : name;
+}
+
+function pushDescription(push) {
+  if (push?.publish) return 'Publicar rama';
+  if (push?.ahead === 1) return '1 commit pendiente';
+  return push?.ahead > 1 ? `${push.ahead} commits pendientes` : '';
 }
 
 function renderWorktreeGroup(groupName, members) {
@@ -409,7 +484,7 @@ function renderWorktreeGroup(groupName, members) {
   }
 
   files.replaceChildren(rows);
-  updatePushButton();
+  updateGitButtons();
   files.scrollTop = scrollTop;
   focusedButton?.focus({ preventScroll: true });
   if (retained) retainDiffFile(retained.path, retained.label, retained.file, retained.button, true);
@@ -447,7 +522,6 @@ form.addEventListener('submit', async (event) => {
     if (result.error) showWorktreeError(result.error);
     else {
       worktreeSession = Symbol();
-      activeView = { type: 'worktree', path: result.path };
       renderWorktree(result);
       if (result.saveError) showWorktreeError(result.saveError);
       renderSavedWorktrees(await window.visorgit.getSavedWorktrees(), result.path);
@@ -460,33 +534,25 @@ form.addEventListener('submit', async (event) => {
   }
 });
 
-async function refreshWorktree() {
+function refreshWorktree() {
   if (!worktreeSession) return;
-  if (refreshing) {
-    refreshAgain = true;
-    return;
-  }
-
   const session = worktreeSession;
-  refreshing = true;
-  try {
-    const result = await window.visorgit.refreshWorktree();
+  refreshQueue = refreshQueue.then(async () => {
     if (worktreeSession !== session) return;
-    if (result.error) showWorktreeError(result.error);
-    else {
-      if (activeView?.type === 'group') renderWorktreeGroup(result.groupName, result.members);
-      else renderWorktree(result);
-      void checkVisibleDiff();
+    try {
+      const result = await window.visorgit.refreshWorktree();
+      if (worktreeSession !== session) return;
+      if (result.error) showWorktreeError(result.error);
+      else {
+        if (activeView?.type === 'group') renderWorktreeGroup(result.groupName, result.members);
+        else renderWorktree(result);
+        void checkVisibleDiff();
+      }
+    } catch {
+      if (worktreeSession === session) showWorktreeError('No se pudo actualizar el árbol de trabajo.');
     }
-  } catch {
-    if (worktreeSession === session) showWorktreeError('No se pudo actualizar el árbol de trabajo.');
-  } finally {
-    refreshing = false;
-    if (refreshAgain) {
-      refreshAgain = false;
-      void refreshWorktree();
-    }
-  }
+  });
+  return refreshQueue;
 }
 
 window.addEventListener('focus', refreshWorktree);

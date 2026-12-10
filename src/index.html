@@ -46,6 +46,17 @@
     </form>
   </dialog>
 
+  <dialog id="push-dialog" class="rename-dialog" aria-labelledby="push-title">
+    <form id="push-branches-form">
+      <h2 id="push-title">Elegir ramas para pushear</h2>
+      <div id="push-branches" class="push-branches"></div>
+      <div class="rename-actions">
+        <button id="cancel-push" class="secondary-button" type="button">Cancelar</button>
+        <button id="confirm-push" type="submit" disabled>Pushear</button>
+      </div>
+    </form>
+  </dialog>
+
   <main class="workspace">
     <section class="changes" aria-labelledby="changes-title">
       <header class="changes-header">
@@ -58,11 +69,12 @@
       <p id="message" class="message" role="status">Abre un worktree para ver sus cambios.</p>
       <p id="error" class="message error" role="alert" hidden></p>
       <ul id="files" class="files" aria-labelledby="changes-title"></ul>
-      <form id="push-form" class="push-form">
+      <form id="commit-form" class="push-form">
         <label for="commit-message">Mensaje del commit</label>
         <div class="push-controls">
           <input id="commit-message" type="text" maxlength="500" required autocomplete="off">
-          <button id="push" type="submit" disabled>Pushear</button>
+          <button id="commit" type="submit" disabled>Commit</button>
+          <button id="push" type="button" disabled>Pushear</button>
         </div>
         <p id="push-status" class="push-status" role="status" hidden></p>
       </form>

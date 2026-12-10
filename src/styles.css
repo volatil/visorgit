@@ -187,7 +187,13 @@ input:focus-visible, select:focus-visible, button:focus-visible {
 .file-row .file-select { flex: 1; min-width: 0; }
 
 .push-form { padding: 12px 14px; border-top: 1px solid var(--border); }
-.push-controls { display: flex; gap: 8px; }
+.push-controls { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; }
+.push-controls input { grid-column: 1 / -1; }
+.push-controls #commit { grid-column: 2; }
+.push-branches { max-height: 50vh; overflow: auto; }
+.push-branches label { display: flex; align-items: flex-start; gap: 10px; padding: 8px 0; }
+.push-branches input { width: 16px; margin: 2px 0 0; padding: 0; }
+.push-branches span { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
 .push-status { margin: 8px 0 0; max-height: 90px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
 
 .file-select {

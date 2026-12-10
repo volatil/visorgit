@@ -9,7 +9,8 @@ contextBridge.exposeInMainWorld('visorgit', {
   onWorktreeSaved: (refresh) => { ipcRenderer.on('worktree:saved', (_event, repositories) => refresh(repositories)); },
   refreshWorktree: () => ipcRenderer.invoke('worktree:refresh'),
   readDiff: (path, fileId, view, fingerprintOnly = false) => ipcRenderer.invoke('worktree:diff', path, fileId, view, fingerprintOnly),
-  pushFiles: (selections, message) => ipcRenderer.invoke('worktree:push', selections, message),
+  commitFiles: (selections, message) => ipcRenderer.invoke('worktree:commit', selections, message),
+  pushBranches: (selections) => ipcRenderer.invoke('worktree:push', selections),
   showFileMenu: (path, fileId) => ipcRenderer.invoke('worktree:file-menu', path, fileId),
   onWorktreeChanged: (refresh) => { ipcRenderer.on('worktree:changed', () => refresh()); },
 });

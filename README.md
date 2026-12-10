@@ -19,6 +19,8 @@ El menú de clic derecho permite copiar la ruta absoluta de WSL o la ruta relati
 
 Para restaurar un archivo modificado a la versión del último commit, haz clic derecho en su fila, elige **Descartar cambios** y confirma. La acción elimina los cambios preparados y pendientes de ese archivo.
 
+Marca los archivos que quieras incluir, escribe un mensaje y pulsa **Commit**. Puedes guardar varios commits locales y luego pulsar **Pushear** aunque la lista de archivos esté limpia. Si abriste un grupo, elige en el diálogo las ramas que quieres subir.
+
 ## Pruebas
 
 ```powershell
