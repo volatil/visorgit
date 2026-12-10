@@ -29,6 +29,9 @@ const savedRepoPopup = document.querySelector('#saved-repo-popup');
 const savedRepoSearch = document.querySelector('#saved-repo-search');
 const savedRepoOptions = document.querySelector('#saved-repo-options');
 const savedRepoEmpty = document.querySelector('#saved-repo-empty');
+const workspace = document.querySelector('.workspace');
+const changesPanel = document.querySelector('.changes');
+const workspaceSplitter = document.querySelector('#workspace-splitter');
 const repositoryActions = document.querySelector('#repository-actions');
 const repositoryMenu = document.querySelector('#repository-menu');
 const repositoryMenuTrigger = repositoryActions.querySelector('summary');
@@ -89,6 +92,11 @@ let checkedFiles = new Set();
 let rangeSelection = new Set();
 let rangeAnchor;
 const lastRepositoryKey = 'last-repository';
+const panelWidthKey = 'left-panel-width';
+const minPanelWidth = 225;
+const minDetailsWidth = 260;
+let preferredPanelWidth;
+let resizingPanel = false;
 
 const changes = {
   A: 'Agregado',
@@ -98,6 +106,84 @@ const changes = {
   R: 'Renombrado',
   T: 'Cambio de tipo',
 };
+
+function panelWidthBounds() {
+  const available = workspace.clientWidth - workspaceSplitter.getBoundingClientRect().width;
+  const minimum = Math.min(minPanelWidth, Math.max(0, available));
+  const detailsMinimum = Math.min(minDetailsWidth, Math.max(0, available - minimum));
+  return { minimum, maximum: Math.max(minimum, available - detailsMinimum) };
+}
+
+function currentPanelWidth() {
+  return Number.parseFloat(workspace.style.getPropertyValue('--left-panel-width')) || changesPanel.getBoundingClientRect().width;
+}
+
+function updateSplitterValue(width = currentPanelWidth()) {
+  const { minimum, maximum } = panelWidthBounds();
+  workspaceSplitter.setAttribute('aria-valuemin', String(Math.round(minimum)));
+  workspaceSplitter.setAttribute('aria-valuemax', String(Math.round(maximum)));
+  workspaceSplitter.setAttribute('aria-valuenow', String(Math.round(width)));
+}
+
+function setPanelWidth(width, updatePreference = true) {
+  const { minimum, maximum } = panelWidthBounds();
+  const value = Math.round(Math.max(minimum, Math.min(maximum, width)));
+  workspace.style.setProperty('--left-panel-width', `${value}px`);
+  if (updatePreference) preferredPanelWidth = value;
+  updateSplitterValue(value);
+  return value;
+}
+
+function persistPanelWidth() {
+  if (preferredPanelWidth === undefined) return;
+  localStorage.setItem(panelWidthKey, String(preferredPanelWidth));
+}
+
+const storedPanelWidth = localStorage.getItem(panelWidthKey);
+if (storedPanelWidth !== null && storedPanelWidth.trim() && Number.isFinite(Number(storedPanelWidth))) {
+  preferredPanelWidth = Number(storedPanelWidth);
+  setPanelWidth(preferredPanelWidth, false);
+} else {
+  updateSplitterValue();
+}
+
+workspaceSplitter.addEventListener('pointerdown', (event) => {
+  if (!event.isPrimary || event.button !== 0) return;
+  event.preventDefault();
+  resizingPanel = true;
+  workspaceSplitter.setPointerCapture(event.pointerId);
+  document.body.classList.add('resizing-panels');
+});
+workspaceSplitter.addEventListener('pointermove', (event) => {
+  if (!resizingPanel) return;
+  setPanelWidth(event.clientX - workspace.getBoundingClientRect().left);
+});
+
+function finishPanelResize() {
+  if (!resizingPanel) return;
+  resizingPanel = false;
+  document.body.classList.remove('resizing-panels');
+  persistPanelWidth();
+}
+
+workspaceSplitter.addEventListener('pointerup', finishPanelResize);
+workspaceSplitter.addEventListener('pointercancel', finishPanelResize);
+workspaceSplitter.addEventListener('lostpointercapture', finishPanelResize);
+workspaceSplitter.addEventListener('keydown', (event) => {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+  event.preventDefault();
+  const { minimum, maximum } = panelWidthBounds();
+  const step = event.shiftKey ? 40 : 16;
+  const width = event.key === 'Home' ? minimum : event.key === 'End' ? maximum :
+    currentPanelWidth() + (event.key === 'ArrowRight' ? step : -step);
+  setPanelWidth(width);
+  persistPanelWidth();
+});
+
+window.addEventListener('resize', () => {
+  if (preferredPanelWidth !== undefined) setPanelWidth(preferredPanelWidth, false);
+  else updateSplitterValue();
+});
 
 function renderSavedWorktrees(repositories, selectedPath = savedRepositories.value) {
   savedRepositoriesRevision += 1;

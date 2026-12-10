@@ -269,7 +269,7 @@ input:focus-visible, select:focus-visible, button:focus-visible, summary:focus-v
 .workspace {
   display: grid;
   height: 100%;
-  grid-template-columns: clamp(225px, 34%, 420px) minmax(0, 1fr);
+  grid-template-columns: minmax(225px, var(--left-panel-width, clamp(225px, 34%, 420px))) 8px minmax(0, 1fr);
   min-height: 0;
 }
 
@@ -279,8 +279,26 @@ input:focus-visible, select:focus-visible, button:focus-visible, summary:focus-v
   min-width: 0;
   min-height: 0;
   background: var(--surface);
-  border-right: 1px solid var(--border);
 }
+
+.workspace-splitter {
+  position: relative;
+  z-index: 1;
+  width: 8px;
+  height: 100%;
+  background: transparent;
+  cursor: col-resize;
+  touch-action: none;
+}
+.workspace-splitter::before {
+  content: '';
+  position: absolute;
+  inset: 0 3px;
+  background: var(--border);
+}
+.workspace-splitter:hover::before, .workspace-splitter:focus-visible::before { background: var(--focus); }
+.workspace-splitter:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+body.resizing-panels, body.resizing-panels * { cursor: col-resize !important; user-select: none !important; }
 
 .changes-header {
   padding: 17px 20px 14px;
