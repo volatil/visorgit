@@ -49,6 +49,49 @@
     </form>
   </dialog>
 
+  <dialog id="shortcuts-dialog" class="rename-dialog shortcuts-dialog" aria-labelledby="shortcuts-title">
+    <div class="shortcuts-content">
+      <h2 id="shortcuts-title">Atajos</h2>
+      <section class="shortcuts-section" aria-labelledby="keyboard-shortcuts-title">
+        <h3 id="keyboard-shortcuts-title">Teclado</h3>
+        <div class="shortcuts-list">
+          <div class="shortcut-row">
+            <div class="shortcut-description"><strong>Incluir o quitar los archivos resaltados del commit</strong><span>Si el foco está fuera de la selección, actúa sobre el archivo enfocado.</span></div>
+            <div class="shortcut-keys"><kbd>Espacio</kbd></div>
+          </div>
+          <div class="shortcut-row">
+            <div class="shortcut-description"><strong>Crear commit</strong><span>Requiere archivos marcados y un mensaje.</span></div>
+            <div class="shortcut-keys"><kbd>Ctrl</kbd><span>+</span><kbd>Enter</kbd></div>
+          </div>
+          <div class="shortcut-row">
+            <div class="shortcut-description"><strong>Pushear</strong><span>En un grupo, permite elegir las ramas.</span></div>
+            <div class="shortcut-keys"><kbd>Ctrl</kbd><span>+</span><kbd>P</kbd></div>
+          </div>
+          <div class="shortcut-row">
+            <div class="shortcut-description"><strong>Cambiar pestaña del diff</strong><span>Con el foco en las pestañas.</span></div>
+            <div class="shortcut-keys"><kbd>←</kbd><span>/</span><kbd>→</kbd></div>
+          </div>
+        </div>
+      </section>
+      <section class="shortcuts-section" aria-labelledby="file-selection-shortcuts-title">
+        <h3 id="file-selection-shortcuts-title">Selección de archivos</h3>
+        <div class="shortcuts-list">
+          <div class="shortcut-row">
+            <div class="shortcut-description"><strong>Resaltar un rango de archivos</strong><span>No cambia las casillas del commit.</span></div>
+            <div class="shortcut-keys"><kbd>Shift</kbd><span>+</span><kbd>clic</kbd></div>
+          </div>
+          <div class="shortcut-row">
+            <div class="shortcut-description"><strong>Agregar o quitar un archivo del resaltado</strong><span>Espacio aplica el cambio a los archivos resaltados.</span></div>
+            <div class="shortcut-keys"><kbd>Ctrl</kbd><span>+</span><kbd>clic</kbd></div>
+          </div>
+        </div>
+      </section>
+      <div class="rename-actions">
+        <button id="close-shortcuts" class="secondary-button" type="button">Cerrar</button>
+      </div>
+    </div>
+  </dialog>
+
   <main class="workspace">
     <section class="changes" aria-labelledby="changes-title">
       <header class="toolbar">
@@ -65,6 +108,7 @@
             <li><button data-file-action="open-code" type="button" disabled>Abrir en Visual Studio Code</button></li>
             <li><button data-file-action="show-explorer" type="button" disabled>Mostrar en el Explorador</button></li>
             <li class="menu-divider"><button id="remove-saved" type="button" title="Remover de la lista de repositorios guardados" disabled>Remover repositorio</button></li>
+            <li class="menu-divider"><button id="show-shortcuts" type="button">Ver atajos</button></li>
           </ul>
         </details>
       </header>

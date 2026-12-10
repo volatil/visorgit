@@ -25,6 +25,9 @@ const savedRepositories = document.querySelector('#saved-repos');
 const repositoryActions = document.querySelector('#repository-actions');
 const repositoryMenu = document.querySelector('#repository-menu');
 const repositoryMenuTrigger = repositoryActions.querySelector('summary');
+const shortcutsDialog = document.querySelector('#shortcuts-dialog');
+const showShortcutsButton = document.querySelector('#show-shortcuts');
+const closeShortcutsButton = document.querySelector('#close-shortcuts');
 const fileActionButtons = repositoryMenu.querySelectorAll('[data-file-action]');
 const addSavedButton = document.querySelector('#add-saved');
 const renameSavedButton = document.querySelector('#rename-saved');
@@ -155,6 +158,13 @@ repositoryMenu.addEventListener('click', (event) => {
   repositoryActions.open = false;
   repositoryMenuTrigger.focus();
 }, { capture: true });
+
+showShortcutsButton.addEventListener('click', () => {
+  shortcutsDialog.showModal();
+  closeShortcutsButton.focus();
+});
+closeShortcutsButton.addEventListener('click', () => shortcutsDialog.close());
+shortcutsDialog.addEventListener('close', () => repositoryMenuTrigger.focus());
 
 document.addEventListener('pointerdown', (event) => {
   if (!repositoryActions.contains(event.target)) repositoryActions.open = false;

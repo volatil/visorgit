@@ -111,6 +111,8 @@ select {
 
 .rename-dialog::backdrop { background: #0009; }
 .rename-dialog form, .app-dialog-content { max-width: none; padding: 22px; }
+.shortcuts-dialog { width: min(580px, calc(100% - 32px)); max-height: calc(100dvh - 40px); overflow: auto; }
+.shortcuts-content { padding: 22px; }
 .app-dialog-content p { margin: 0; overflow-wrap: anywhere; }
 .app-dialog-content .app-dialog-detail { margin-top: 10px; white-space: pre-wrap; color: var(--muted); font-size: 13px; }
 .rename-dialog h2 { margin: 0 0 18px; font-size: 18px; }
@@ -118,6 +120,16 @@ select {
 .rename-path, .rename-hint { margin: 9px 0 0; color: var(--muted); font: 12px/1.5 var(--mono); overflow-wrap: anywhere; }
 .rename-hint { font: 12px/1.5 'Segoe UI', sans-serif; }
 .rename-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+.shortcuts-section + .shortcuts-section { margin-top: 22px; }
+.shortcuts-section h3 { margin: 0 0 5px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.shortcuts-list { border-top: 1px solid var(--border); }
+.shortcut-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.shortcut-description { min-width: 0; font-size: 13px; }
+.shortcut-description strong, .shortcut-description span { display: block; }
+.shortcut-description span { margin-top: 3px; color: var(--muted); font-size: 11px; }
+.shortcut-keys { display: flex; align-items: center; gap: 5px; color: var(--muted); white-space: nowrap; }
+.shortcut-keys kbd { min-width: 22px; padding: 3px 6px; border: 1px solid #414b59; border-radius: 4px; background: #303842; color: var(--text); font: 12px var(--mono); text-align: center; }
+.shortcuts-content .rename-actions { margin-top: 18px; }
 
 label {
   display: block;
