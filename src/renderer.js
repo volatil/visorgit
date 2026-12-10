@@ -208,13 +208,19 @@ function renderFile(file, worktreePath, worktreeLabel = '', showWorktreeContext 
     states.append(badge);
   }
 
+  function showTrackedState(status, kind, label) {
+    if (!status) return;
+    const badgeKind = status === 'D' ? 'deleted' : status === 'A' ? 'added' : kind;
+    showState(badgeKind, `${label} · ${changes[status] ?? status}`);
+  }
+
   if (file.conflict) {
     showState('conflict', `Conflicto · ${file.indexStatus}${file.worktreeStatus}`);
   } else {
-    if (file.indexStatus) showState('staged', `Preparado · ${changes[file.indexStatus] ?? file.indexStatus}`);
-    if (file.worktreeStatus) showState('unstaged', `Pendiente · ${changes[file.worktreeStatus] ?? file.worktreeStatus}`);
+    showTrackedState(file.indexStatus, 'staged', 'Preparado');
+    showTrackedState(file.worktreeStatus, 'unstaged', 'Pendiente');
   }
-  if (file.untracked) showState('untracked', 'Sin seguimiento');
+  if (file.untracked) showState('added', 'Sin seguimiento');
 
   select.append(path, states);
   row.append(select);

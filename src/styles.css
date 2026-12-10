@@ -199,10 +199,9 @@ input:focus-visible, select:focus-visible, button:focus-visible {
 .file-path { display: block; font: 13px var(--mono); overflow-wrap: anywhere; white-space: pre-wrap; }
 .file-states { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
 .state { padding: 2px 6px 3px; border-radius: 4px; font-size: 12px; }
-.staged { color: #a6ebce; background: #17372e; }
+.staged, .added { color: #a6ebce; background: #17372e; }
 .unstaged { color: #f8d29a; background: #403019; }
-.untracked { color: #bdd7ff; background: #1d304d; }
-.conflict { color: var(--error); background: #48252c; }
+.deleted, .conflict { color: var(--error); background: #48252c; }
 
 .details:not([hidden]) {
   display: flex;
