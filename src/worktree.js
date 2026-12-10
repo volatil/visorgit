@@ -5,6 +5,7 @@ const { parseStatus } = require('./git-status');
 const { parseDiff } = require('./git-diff');
 
 const run = promisify(execFile);
+const distribution = 'Ubuntu';
 const windows = process.env.SystemRoot || process.env.windir || 'C:\\Windows';
 const wslLaunchers = ['System32', 'Sysnative'].map((directory) => join(windows, directory, 'wsl.exe'));
 if (process.env.LOCALAPPDATA) {
@@ -12,7 +13,7 @@ if (process.env.LOCALAPPDATA) {
 }
 
 async function runInWsl(args, acceptChanges = false) {
-  const command = ['-d', 'Ubuntu', '--exec', 'env', 'LC_ALL=C', ...args];
+  const command = ['-d', distribution, '--exec', 'env', 'LC_ALL=C', ...args];
   const options = {
     encoding: 'buffer',
     windowsHide: true,
@@ -32,6 +33,22 @@ async function runInWsl(args, acceptChanges = false) {
     }
   }
   throw missingLauncher;
+}
+
+function absoluteFilePath(worktreePath, relativePath) {
+  return `${worktreePath.replace(/\/+$/, '')}/${relativePath}`;
+}
+
+async function openInCode(path) {
+  const type = await runInWsl(['stat', '-L', '--format=%F', '--', path]);
+  const option = type.toString('utf8').trim() === 'directory' ? '--folder-uri' : '--file-uri';
+  const encoded = path.split('/').map(encodeURIComponent).join('/');
+  await runInWsl(['code', option, `vscode-remote://wsl+${distribution}${encoded}`]);
+}
+
+async function windowsPath(path) {
+  const stdout = await runInWsl(['wslpath', '-w', path]);
+  return stdout.toString('utf8').replace(/\n$/, '');
 }
 
 function git(path, args, acceptChanges = false) {
@@ -162,4 +179,4 @@ async function discardChanges(worktree, file) {
   }
 }
 
-module.exports = { openWorktree, readDiff, canDiscard, discardChanges };
+module.exports = { openWorktree, readDiff, canDiscard, discardChanges, absoluteFilePath, openInCode, windowsPath };

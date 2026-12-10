@@ -1,7 +1,8 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, protocol } = require('electron');
-const { join } = require('node:path');
+const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net, protocol, shell } = require('electron');
+const { stat } = require('node:fs/promises');
+const { join, posix } = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { openWorktree, readDiff, canDiscard, discardChanges } = require('./worktree');
+const { openWorktree, readDiff, canDiscard, discardChanges, absoluteFilePath, openInCode, windowsPath } = require('./worktree');
 
 const page = 'visorgit://app/index.html';
 const assets = new Map(['index.html', 'renderer.js', 'diff-view.js', 'styles.css'].map((name) => [
@@ -75,6 +76,18 @@ app.whenReady().then(() => {
     return readDiff(worktree.path, file, view, fingerprintOnly === true);
   });
 
+  function showFileError(message) {
+    if (window.isDestroyed()) return;
+    return dialog.showMessageBox(window, { type: 'error', message, buttons: ['Aceptar'] }).catch(() => {});
+  }
+
+  async function showInExplorer(path) {
+    const directory = await windowsPath(posix.dirname(path));
+    if (!(await stat(directory)).isDirectory()) throw new Error('La ruta no es una carpeta.');
+    const error = await shell.openPath(directory);
+    if (error) throw new Error(error);
+  }
+
   async function confirmDiscard(session, fileId) {
     if (discarding || session !== latestOpen) return;
     const active = worktree;
@@ -109,9 +122,7 @@ app.whenReady().then(() => {
 
     if (session !== latestOpen || window.isDestroyed()) return;
     window.webContents.send('worktree:changed');
-    if (result.error) {
-      await dialog.showMessageBox(window, { type: 'error', message: result.error, buttons: ['Aceptar'] }).catch(() => {});
-    }
+    if (result.error) await showFileError(result.error);
   }
 
   ipcMain.handle('worktree:file-menu', (event, fileId) => {
@@ -119,11 +130,40 @@ app.whenReady().then(() => {
     const file = worktree.files.find(({ id }) => id === fileId);
     if (!file) return;
     const session = latestOpen;
-    Menu.buildFromTemplate([{
-      label: 'Descartar cambios',
-      enabled: !discarding && canDiscard(worktree, file),
-      click: () => { void confirmDiscard(session, fileId); },
-    }]).popup({ window });
+    const absolute = absoluteFilePath(worktree.path, file.path);
+    const supported = !file.unsupportedPath;
+    const existsInStatus = file.worktreeStatus !== 'D' && (file.indexStatus !== 'D' || file.untracked);
+
+    function fileAction(label, action, error, enabled = supported) {
+      return {
+        label,
+        enabled,
+        click: async () => {
+          if (session !== latestOpen) return;
+          try {
+            await action();
+          } catch {
+            if (session === latestOpen) await showFileError(error);
+          }
+        },
+      };
+    }
+
+    Menu.buildFromTemplate([
+      fileAction('Copiar ruta de archivo', () => clipboard.writeText(absolute), 'No se pudo copiar la ruta al portapapeles.'),
+      fileAction('Copiar ruta relativa de archivo', () => clipboard.writeText(file.path), 'No se pudo copiar la ruta al portapapeles.'),
+      { type: 'separator' },
+      fileAction('Abrir en Visual Studio Code', () => openInCode(absolute),
+        'No se pudo abrir el archivo en Visual Studio Code. Comprueba que exista y que el comando code esté disponible en Ubuntu WSL.',
+        supported && existsInStatus),
+      fileAction('Mostrar en el Explorador', () => showInExplorer(absolute), 'No se pudo abrir la carpeta del archivo en el Explorador.'),
+      { type: 'separator' },
+      {
+        label: 'Descartar cambios',
+        enabled: !discarding && canDiscard(worktree, file),
+        click: () => { void confirmDiscard(session, fileId); },
+      },
+    ]).popup({ window });
   });
 
   return window.loadURL(page);

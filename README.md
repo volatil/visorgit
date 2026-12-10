@@ -13,6 +13,8 @@ npm start
 
 Pega la ruta absoluta de la raíz del árbol de trabajo en **Ruta del worktree en Ubuntu WSL** y pulsa **Abrir**. Si un archivo tiene cambios tanto preparados como pendientes, la misma fila muestra ambos estados.
 
+El menú de clic derecho permite copiar la ruta absoluta de WSL o la ruta relativa al árbol de trabajo, abrir el archivo en Visual Studio Code y abrir su carpeta en el Explorador. Para abrirlo en VS Code, el comando `code` debe estar disponible en Ubuntu WSL.
+
 Para restaurar un archivo modificado a la versión del último commit, haz clic derecho en su fila, elige **Descartar cambios** y confirma. La acción elimina los cambios preparados y pendientes de ese archivo.
 
 ## Pruebas
