@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { getFileSelectionRange, toggleCommitCheckboxes } = require('../src/file-selection');
+const { getFileSelectionRange, toggleCommitCheckboxes, toggleVisualSelection } = require('../src/file-selection');
 
 const worktreePath = '/repo/feature';
 const files = ['a', 'b', 'c', 'd', 'e'].map((fileId) => ({ worktreePath, fileId }));
@@ -57,6 +57,20 @@ test('marcar el rango visual no modifica las casillas de commit', () => {
 
   assert.deepEqual(range.files.map(({ fileId }) => fileId), ['b', 'c', 'd']);
   assert.deepEqual(checkboxes.map(({ checked }) => checked), [true, false, false, true]);
+});
+
+test('Ctrl + clic agrega o quita solo el archivo visual y conserva selecciones de otros worktrees', () => {
+  const first = JSON.stringify([worktreePath, 'a']);
+  const second = JSON.stringify([worktreePath, 'b']);
+  const otherWorktree = JSON.stringify(['/repo/other-feature', 'x']);
+  const initial = new Set([first, otherWorktree]);
+
+  const added = toggleVisualSelection(initial, second);
+  assert.deepEqual([...added], [first, otherWorktree, second]);
+  assert.deepEqual([...initial], [first, otherWorktree]);
+
+  const removed = toggleVisualSelection(added, first);
+  assert.deepEqual([...removed], [otherWorktree, second]);
 });
 
 test('Espacio marca todas las casillas elegibles si alguna está desmarcada', () => {

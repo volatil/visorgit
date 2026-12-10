@@ -376,6 +376,9 @@ function handleFileClick(event, file, button, worktreePath, worktreeLabel, showW
     const selection = fileSelection.getFileSelectionRange(visibleFiles, rangeAnchor, clicked);
     rangeAnchor = selection.anchor;
     rangeSelection = new Set(selection.files.map(({ worktreePath: path, fileId }) => fileSelectionKey(path, fileId)));
+  } else if (event.ctrlKey) {
+    rangeAnchor = clicked;
+    rangeSelection = fileSelection.toggleVisualSelection(rangeSelection, fileSelectionKey(worktreePath, file.id));
   } else {
     rangeAnchor = clicked;
     rangeSelection = new Set([fileSelectionKey(worktreePath, file.id)]);

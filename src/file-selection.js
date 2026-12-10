@@ -22,6 +22,13 @@ function toggleCommitCheckboxes(checkboxes) {
   return checked;
 }
 
-const FileSelection = { getFileSelectionRange, toggleCommitCheckboxes };
+function toggleVisualSelection(selection, fileKey) {
+  const updated = new Set(selection);
+  if (updated.has(fileKey)) updated.delete(fileKey);
+  else updated.add(fileKey);
+  return updated;
+}
+
+const FileSelection = { getFileSelectionRange, toggleCommitCheckboxes, toggleVisualSelection };
 if (typeof module !== 'undefined' && module.exports) module.exports = FileSelection;
 if (typeof globalThis !== 'undefined') globalThis.VisorGitFileSelection = FileSelection;
