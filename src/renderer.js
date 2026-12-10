@@ -149,3 +149,13 @@ async function refreshWorktree() {
 }
 
 window.addEventListener('focus', refreshWorktree);
+window.visorgit.onWorktreeChanged(refreshWorktree);
+
+files.addEventListener('contextmenu', (event) => {
+  const row = event.target.closest('.file-select');
+  if (!row) return;
+  event.preventDefault();
+  void window.visorgit.showFileMenu(row.dataset.fileId).catch(() => {
+    showWorktreeError('No se pudo abrir el menú del archivo.');
+  });
+});

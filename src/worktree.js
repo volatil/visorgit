@@ -1,5 +1,5 @@
 const { execFile } = require('node:child_process');
-const { join } = require('node:path');
+const { join, posix } = require('node:path');
 const { promisify } = require('node:util');
 const { parseStatus } = require('./git-status');
 const { parseDiff } = require('./git-diff');
@@ -11,11 +11,8 @@ if (process.env.LOCALAPPDATA) {
   wslLaunchers.push(join(process.env.LOCALAPPDATA, 'Microsoft', 'WindowsApps', 'wsl.exe'));
 }
 
-async function git(path, args, acceptChanges = false) {
-  const command = [
-    '-d', 'Ubuntu', '--exec', 'env', 'LC_ALL=C', 'git', '--no-optional-locks', '--literal-pathspecs',
-    '-c', 'core.fsmonitor=false', '-C', path, ...args,
-  ];
+async function runInWsl(args, acceptChanges = false) {
+  const command = ['-d', 'Ubuntu', '--exec', 'env', 'LC_ALL=C', ...args];
   const options = {
     encoding: 'buffer',
     windowsHide: true,
@@ -35,6 +32,12 @@ async function git(path, args, acceptChanges = false) {
     }
   }
   throw missingLauncher;
+}
+
+function git(path, args, acceptChanges = false) {
+  return runInWsl([
+    'git', '--no-optional-locks', '--literal-pathspecs', '-c', 'core.fsmonitor=false', '-C', path, ...args,
+  ], acceptChanges);
 }
 
 function diffViews(file) {
@@ -109,4 +112,54 @@ async function readDiff(path, file, view, fingerprintOnly) {
   }
 }
 
-module.exports = { openWorktree, readDiff };
+function canDiscard(worktree, file) {
+  return Boolean(worktree.head && file && !file.unsupportedPath && !file.untracked &&
+    !file.conflict && !file.submodule && !file.originalPath && file.indexStatus !== 'A' && file.worktreeStatus !== 'A' &&
+    (file.indexStatus || file.worktreeStatus));
+}
+
+async function discardChanges(worktree, file) {
+  if (!canDiscard(worktree, file)) return { error: 'Este archivo ya no se puede restaurar.' };
+  const { path, head } = worktree;
+  const name = file.path;
+
+  try {
+    const tree = await git(path, ['ls-tree', '-z', head, '--', name]);
+    const [entry, terminator, ...extra] = tree.toString('utf8').split('\0');
+    if (!/^(100(644|755)|120000) blob /.test(entry) || entry.slice(entry.indexOf('\t') + 1) !== name ||
+        terminator !== '' || extra.length) {
+      return { error: 'El último commit debe contener esta ruta como archivo.' };
+    }
+
+    const index = await git(path, ['ls-files', '--stage', '-z', '--', name]);
+    const paths = index.toString('utf8').split('\0').filter(Boolean).map((line) => line.slice(line.indexOf('\t') + 1));
+    if (paths.some((entryPath) => entryPath !== name)) {
+      return { error: 'La ruta contiene otros archivos en el índice.' };
+    }
+
+    const parents = [];
+    for (let parent = posix.dirname(name); parent !== '.'; parent = posix.dirname(parent)) {
+      parents.push(`${path}/${parent}`);
+    }
+    try {
+      await runInWsl(['sh', '-c', `
+        if [ -d "$1" ] && [ ! -L "$1" ]; then exit 3; fi
+        shift
+        for parent do
+          if [ -L "$parent" ] || { [ -e "$parent" ] && [ ! -d "$parent" ]; }; then exit 3; fi
+        done
+      `, 'verify-path', `${path}/${name}`, ...parents]);
+    } catch (error) {
+      if (error.code !== 3) throw error;
+      return { error: 'Otra carpeta, archivo o enlace ocupa esta ruta. El visor no puede restaurarla.' };
+    }
+
+    await git(path, ['restore', `--source=${head}`, '--staged', '--worktree', '--no-recurse-submodules', '--', name]);
+    return {};
+  } catch (error) {
+    if (error.killed) return { error: 'Git tardó demasiado al intentar restaurar el archivo.' };
+    return { error: 'Git no pudo restaurar el archivo.' };
+  }
+}
+
+module.exports = { openWorktree, readDiff, canDiscard, discardChanges };

@@ -51,10 +51,12 @@ function parseStatus(stdout) {
     if (untracked) {
       file.untracked = true;
     } else {
+      const [, , submodule, ...modes] = record.split(' ', 6);
       const [indexStatus, worktreeStatus] = match[1];
       if (indexStatus !== '.') file.indexStatus = indexStatus;
       if (worktreeStatus !== '.') file.worktreeStatus = worktreeStatus;
       file.conflict ||= type === 'u';
+      if (submodule.startsWith('S') || modes.includes('160000')) file.submodule = true;
     }
 
     if (originalPath) file.originalPath = decode(originalPath);

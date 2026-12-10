@@ -1,6 +1,6 @@
 # visorgit
 
-Visor Git de solo lectura para Windows. Abre un árbol de trabajo de Ubuntu WSL y muestra su rama y los archivos con cambios preparados, pendientes o sin seguimiento.
+Visor Git para Windows. Abre un árbol de trabajo de Ubuntu WSL y muestra su rama y los archivos con cambios preparados, pendientes o sin seguimiento.
 
 ## Ejecutar en Windows
 
@@ -12,6 +12,8 @@ npm start
 ```
 
 Pega la ruta absoluta de la raíz del árbol de trabajo en **Ruta del worktree en Ubuntu WSL** y pulsa **Abrir**. Si un archivo tiene cambios tanto preparados como pendientes, la misma fila muestra ambos estados.
+
+Para restaurar un archivo modificado a la versión del último commit, haz clic derecho en su fila, elige **Descartar cambios** y confirma. La acción elimina los cambios preparados y pendientes de ese archivo.
 
 ## Pruebas
 
