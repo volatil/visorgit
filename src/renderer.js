@@ -12,6 +12,7 @@ const commitButton = document.querySelector('#commit');
 const fetchButton = document.querySelector('#fetch');
 const fetchCount = document.querySelector('#fetch-count');
 const pushButton = document.querySelector('#push');
+const pendingCommits = document.querySelector('#pending-commits');
 const fileSelection = window.VisorGitFileSelection;
 const keyboardShortcuts = window.VisorGitKeyboardShortcuts;
 const operationStatus = document.querySelector('#operation-status');
@@ -191,6 +192,8 @@ function resetWorktreeView() {
   showWorktreeError();
   branch.hidden = true;
   files.replaceChildren();
+  pendingCommits.replaceChildren();
+  pendingCommits.hidden = true;
   checkedFiles.clear();
   for (const button of [fetchButton, commitButton, pushButton]) resetButtonFeedback(button);
   operationStatus.textContent = '';
@@ -356,7 +359,6 @@ function renderFile(file, worktreePath, worktreeLabel = '', showWorktreeContext 
     checkbox.dataset.path = worktreePath;
     checkbox.dataset.id = file.id;
     checkbox.checked = checkedFiles.has(fileSelectionKey(worktreePath, file.id));
-    checkbox.disabled = writing;
     checkbox.setAttribute('aria-label', `Incluir ${file.path} en el commit`);
     row.prepend(checkbox);
   }
@@ -413,6 +415,7 @@ function incomingDescription(behind) {
 
 function updateGitButtons() {
   const checkboxes = [...files.querySelectorAll('.commit-file')];
+  for (const checkbox of checkboxes) checkbox.disabled = writing;
   checkedFiles = new Set(checkboxes.filter(({ checked }) => checked).map(({ dataset }) => fileSelectionKey(dataset.path, dataset.id)));
   const busy = writing || opening || manualFetch;
   const selected = checkedFiles.size;
@@ -434,6 +437,7 @@ function updateGitButtons() {
   fetchButton.disabled = busy || checkingRemote || !members.some(({ push }) => push);
   fetchCount.hidden = !incoming;
   fetchCount.textContent = incoming;
+  for (const button of pendingCommits.querySelectorAll('.revert-pending')) button.disabled = busy;
   if (!fetchButton.dataset.feedback && !fetchButton.dataset.operationError) {
     fetchButton.title = incoming ? incomingDescription(incoming) : 'Consultar cambios en el remoto';
   }
@@ -555,7 +559,6 @@ setInterval(() => void checkRemote(), 120_000);
 async function runGitOperation(button, { working, failure, success, run, clearMessage = false }) {
   writing = true;
   commitMessage.readOnly = true;
-  for (const checkbox of files.querySelectorAll('.commit-file')) checkbox.disabled = true;
   updateSavedWorktreeButtons();
   updateGitButtons();
   showButtonFeedback(button, 'loading', working);
@@ -569,7 +572,6 @@ async function runGitOperation(button, { working, failure, success, run, clearMe
     await refreshWorktree();
     writing = false;
     commitMessage.readOnly = false;
-    for (const checkbox of files.querySelectorAll('.commit-file')) checkbox.disabled = false;
     showButtonFeedback(button, feedback.state, feedback.message);
     finishWorktreeOpen();
   }
@@ -650,6 +652,7 @@ function showWorktreeError(error = '') {
 function renderWorktree(result) {
   showWorktreeError();
   activeView = { type: 'worktree', members: [result] };
+  renderPendingCommits();
   branchName.textContent = worktreeBranch(result);
   branch.hidden = false;
   message.hidden = result.files.length > 0;
@@ -696,6 +699,7 @@ function pushDescription(push) {
 function renderWorktreeGroup(groupName, members) {
   showWorktreeError();
   activeView = { type: 'group', groupName, members };
+  renderPendingCommits();
   branch.hidden = true;
   message.hidden = true;
 
@@ -763,6 +767,83 @@ function renderWorktreeGroup(groupName, members) {
   if (retained) retainDiffFile(retained.path, retained.label, retained.file, retained.button, true);
   else if (diffSelection) resetDiff();
   updateFileActionButtons();
+}
+
+function renderPendingCommits() {
+  pendingCommits.replaceChildren();
+  const members = (activeView?.members ?? []).filter(({ push }) =>
+    push?.pendingCommit && (push.publish || push.ahead > 0));
+  pendingCommits.hidden = members.length === 0;
+
+  for (const member of members) {
+    const card = document.createElement('article');
+    card.className = 'pending-commit';
+    const copy = document.createElement('div');
+    copy.className = 'pending-commit-copy';
+
+    if (activeView?.type === 'group') {
+      const context = document.createElement('span');
+      context.className = 'pending-worktree';
+      context.textContent = member.name || member.path;
+      copy.append(context);
+      if (member.name) {
+        const path = document.createElement('span');
+        path.className = 'pending-worktree-path';
+        path.textContent = member.path;
+        copy.append(path);
+      }
+    }
+
+    const title = document.createElement('strong');
+    title.className = 'pending-commit-title';
+    title.textContent = 'Commit pendiente:';
+    const commitMessage = document.createElement('p');
+    commitMessage.className = 'pending-commit-message';
+    commitMessage.textContent = member.push.pendingCommit.message || '(sin mensaje)';
+    copy.append(title, commitMessage);
+
+    const revert = document.createElement('button');
+    revert.type = 'button';
+    revert.className = 'revert-pending';
+    revert.textContent = 'Revertir';
+    revert.disabled = writing || opening;
+    revert.title = 'Deshacer este commit y dejar sus cambios preparados';
+    revert.setAttribute('aria-label', `Revertir el commit pendiente de ${member.name || member.path}`);
+    revert.addEventListener('click', () => void revertPendingCommit(member));
+    card.append(copy, revert);
+    pendingCommits.append(card);
+  }
+}
+
+async function revertPendingCommit(member) {
+  if (writing || opening || !member.push?.pendingCommit) return;
+  const session = worktreeSession;
+  const { pendingCommit } = member.push;
+  writing = true;
+  updateSavedWorktreeButtons();
+  updateGitButtons();
+
+  let error;
+  try {
+    const result = await window.visorgit.revertPendingCommit({
+      path: member.path,
+      branch: member.branch,
+      head: member.head,
+      key: member.push.key,
+      commitHash: pendingCommit.hash,
+    });
+    const feedback = operationResult(result, ({ branch }) => `Commit revertido en ${branch}; sus cambios quedaron preparados.`);
+    if (feedback.state === 'error') error = feedback.message;
+  } catch {
+    error = 'No se pudo revertir el commit pendiente.';
+  } finally {
+    if (session === worktreeSession) await refreshWorktree();
+    writing = false;
+    updateSavedWorktreeButtons();
+    updateGitButtons();
+    if (error) showWorktreeError(error);
+    else operationStatus.textContent = `Commit revertido en ${member.branch}; sus cambios quedaron preparados.`;
+  }
 }
 
 async function openSavedGroup(groupName) {

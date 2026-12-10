@@ -2,7 +2,7 @@ const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net, 
 const { stat } = require('node:fs/promises');
 const { join, posix } = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { openWorktree, readDiff, canDiscard, discardChanges, commitFiles, fetchBranch, pushBranch, absoluteFilePath, openInCode, windowsPath } = require('./worktree');
+const { openWorktree, readDiff, canDiscard, discardChanges, commitFiles, fetchBranch, pushBranch, revertPendingCommit, absoluteFilePath, openInCode, windowsPath } = require('./worktree');
 const {
   addSavedWorktree,
   findSavedWorktreeGroup,
@@ -326,6 +326,28 @@ app.whenReady().then(async () => {
     return writeWorktrees(worktrees, async (worktree) => {
       await pendingFetch;
       return pushBranch(worktree);
+    });
+  });
+
+  ipcMain.handle('worktree:revert-pending', (event, selection) => {
+    if (!isAppWindow(event)) return { error: 'No se pudo revertir el commit desde esta ventana.' };
+    if (writing || discarding) return { error: 'Espera a que termine la operación en curso.' };
+    if (!selection || typeof selection.path !== 'string' || typeof selection.branch !== 'string' ||
+        typeof selection.head !== 'string' || typeof selection.key !== 'string' ||
+        typeof selection.commitHash !== 'string') {
+      return { error: 'El commit seleccionado ya no está disponible.' };
+    }
+
+    const worktree = activeWorktrees.get(selection.path);
+    if (!worktree || worktree.branch !== selection.branch || worktree.head !== selection.head ||
+        worktree.push?.key !== selection.key || worktree.push?.pendingCommit?.hash !== selection.commitHash) {
+      return { error: 'La rama o el commit cambió. Actualiza la lista y vuelve a intentarlo.' };
+    }
+
+    const pendingFetch = fetching?.result;
+    return writeWorktrees([worktree], async (active) => {
+      await pendingFetch;
+      return revertPendingCommit(active, selection);
     });
   });
 

@@ -230,6 +230,37 @@ input:focus-visible, select:focus-visible, button:focus-visible, summary:focus-v
 .push-controls { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 .push-controls input { grid-column: 1 / -1; }
 .push-controls button { position: relative; padding-inline: 4px; }
+.pending-commits:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 190px;
+  margin-top: 8px;
+  overflow: auto;
+}
+.pending-commit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 9px;
+  border: 1px solid #59452f;
+  border-radius: 6px;
+  background: #2a241d;
+}
+.pending-commit-copy { min-width: 0; color: #f0d3a8; font-size: 12px; }
+.pending-commit-title, .pending-worktree, .pending-worktree-path { display: block; }
+.pending-worktree { margin-bottom: 4px; color: var(--muted); font-size: 11px; font-weight: 600; overflow-wrap: anywhere; }
+.pending-worktree-path { margin: -2px 0 4px; color: var(--muted); font: 10px/1.4 var(--mono); overflow-wrap: anywhere; }
+.pending-commit-message { max-height: 72px; margin: 3px 0 0; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
+button.revert-pending {
+  min-height: 30px;
+  padding: 0 9px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+button.revert-pending:enabled:hover { border-color: #70404a; background: #48252c; color: var(--error); }
 .operation-indicator {
   position: absolute;
   inset: 0;

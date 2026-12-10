@@ -135,8 +135,23 @@ async function readPushState(repo, { branch, head }) {
   const publish = !remoteHead.length;
   const counts = publish ? null : await git(repo, ['rev-list', '--left-right', '--count', `${head}...${remoteHead.toString().trim()}`]);
   const [ahead, behind] = counts ? counts.toString().trim().split(/\s+/).map(Number) : [null, 0];
+  let pendingCommit = null;
+  if (publish || ahead > 0) {
+    try {
+      const commit = await git(repo, ['cat-file', 'commit', head]);
+      const separator = commit.indexOf(Buffer.from('\n\n'));
+      if (separator >= 0) {
+        const headers = commit.subarray(0, separator).toString('ascii').split('\n');
+        const parent = headers.find((line) => line.startsWith('parent '))?.slice('parent '.length) ?? null;
+        const message = commit.subarray(separator + 2).toString('utf8').replace(/\n$/, '');
+        pendingCommit = { hash: head, parent, message };
+      }
+    } catch {
+      pendingCommit = null;
+    }
+  }
   const key = createHash('sha256').update(JSON.stringify([remote, ref, tracking, Boolean(upstreamRemote), urls.toString()])).digest('hex');
-  return { remote, ref, tracking, key, ahead, behind, publish, setUpstream: !upstreamRemote };
+  return { remote, ref, tracking, key, ahead, behind, publish, setUpstream: !upstreamRemote, pendingCommit };
 }
 
 async function fetchBranch(repo) {
@@ -416,6 +431,51 @@ async function pushBranch(worktree) {
   }
 }
 
+async function revertPendingCommit(worktree, selection) {
+  const current = await readWorktree(worktree);
+  if (current.error) return { error: current.error };
+
+  const pendingCommit = current.push?.pendingCommit;
+  const targetMatches = current.branch === worktree.branch && current.branch === selection?.branch &&
+    current.head === worktree.head && current.head === selection?.head &&
+    current.push?.key === worktree.push?.key && current.push?.key === selection?.key &&
+    pendingCommit?.hash === worktree.push?.pendingCommit?.hash && pendingCommit?.hash === selection?.commitHash &&
+    (current.push.publish || current.push.ahead > 0);
+  if (!targetMatches) {
+    return { error: 'La rama, el commit o su estado de publicación cambió. Actualiza la lista y vuelve a intentarlo.' };
+  }
+
+  if (current.files.some(({ conflict }) => conflict)) {
+    return { error: 'Resuelve los conflictos antes de revertir el commit pendiente.' };
+  }
+  const symbolicHead = (await git(current, ['symbolic-ref', '--quiet', 'HEAD'], true)).toString('utf8').trim();
+  if (symbolicHead !== `refs/heads/${current.branch}`) {
+    return { error: 'La rama cambió. Actualiza la lista y vuelve a intentarlo.' };
+  }
+  for (const operation of ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'REBASE_HEAD']) {
+    const marker = await git(current, ['rev-parse', '--verify', '--quiet', operation], true);
+    if (marker.length) return { error: 'Termina la operación Git en curso antes de revertir el commit.' };
+  }
+
+  try {
+    const ref = `refs/heads/${current.branch}`;
+    // Moving only the branch ref is equivalent to reset --soft: the index and working tree stay untouched.
+    // Supplying the old HEAD makes the update atomic if another Git process changes the branch meanwhile.
+    if (pendingCommit.parent) {
+      await git(current, ['update-ref', '-m', 'reset: undo pending commit', ref, pendingCommit.parent, pendingCommit.hash]);
+    } else {
+      await git(current, ['update-ref', '-m', 'reset: undo pending commit', '-d', ref, pendingCommit.hash]);
+    }
+    return { branch: current.branch, message: pendingCommit.message };
+  } catch (error) {
+    return {
+      error: error.killed
+        ? 'Git tardó demasiado. Actualiza el estado de la rama antes de volver a intentarlo.'
+        : 'No se pudo revertir el commit. Revisa el estado de la rama e inténtalo de nuevo.',
+    };
+  }
+}
+
 module.exports = {
   openWorktree,
   readDiff,
@@ -425,6 +485,7 @@ module.exports = {
   commitFiles,
   fetchBranch,
   pushBranch,
+  revertPendingCommit,
   absoluteFilePath,
   openInCode,
   windowsPath,
