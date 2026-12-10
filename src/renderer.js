@@ -9,12 +9,20 @@ const errorMessage = document.querySelector('#error');
 const files = document.querySelector('#files');
 const savedRepositories = document.querySelector('#saved-repos');
 const openSavedButton = document.querySelector('#open-saved');
+const renameSavedButton = document.querySelector('#rename-saved');
 const removeSavedButton = document.querySelector('#remove-saved');
+const renameDialog = document.querySelector('#rename-dialog');
+const renameForm = document.querySelector('#rename-form');
+const renameName = document.querySelector('#rename-name');
+const renamePath = document.querySelector('#rename-path');
+const cancelRenameButton = document.querySelector('#cancel-rename');
+const saveRenameButton = document.querySelector('#save-rename');
 
 let worktreeSession;
 let refreshing = false;
 let refreshAgain = false;
 let savedRepositoriesRevision = 0;
+let savedWorktrees = [];
 
 const changes = {
   A: 'Agregado',
@@ -27,29 +35,46 @@ const changes = {
 
 function renderSavedWorktrees(repositories, selectedPath = pathInput.value) {
   savedRepositoriesRevision += 1;
+  savedWorktrees = repositories;
   savedRepositories.replaceChildren();
   const placeholder = document.createElement('option');
   placeholder.value = '';
   placeholder.textContent = repositories.length ? 'Selecciona un repositorio guardado' : 'Todavía no hay repositorios guardados';
   savedRepositories.append(placeholder);
 
-  for (const path of repositories) {
-    const option = document.createElement('option');
-    option.value = path;
-    const name = path.split('/').filter(Boolean).at(-1) || path;
-    option.textContent = `${name} · ${path}`;
-    savedRepositories.append(option);
+  const groups = new Map();
+  for (const worktree of repositories) {
+    const name = worktree.path.split('/').filter(Boolean).at(-1) || worktree.path;
+    if (!groups.has(name)) groups.set(name, []);
+    groups.get(name).push(worktree);
+  }
+  for (const [name, worktrees] of groups) {
+    const group = document.createElement('optgroup');
+    group.label = name;
+    for (const worktree of worktrees) {
+      const option = document.createElement('option');
+      option.value = worktree.path;
+      option.textContent = worktree.name || worktree.path;
+      option.title = worktree.path;
+      group.append(option);
+    }
+    savedRepositories.append(group);
   }
 
   savedRepositories.disabled = !repositories.length;
-  savedRepositories.value = repositories.includes(selectedPath) ? selectedPath : '';
-  openSavedButton.disabled = !savedRepositories.value;
-  removeSavedButton.disabled = !savedRepositories.value;
+  savedRepositories.value = repositories.some(({ path }) => path === selectedPath) ? selectedPath : '';
+  updateSavedWorktreeButtons();
+}
+
+function updateSavedWorktreeButtons() {
+  const selected = Boolean(savedRepositories.value);
+  openSavedButton.disabled = !selected;
+  renameSavedButton.disabled = !selected;
+  removeSavedButton.disabled = !selected;
 }
 
 savedRepositories.addEventListener('change', () => {
-  openSavedButton.disabled = !savedRepositories.value;
-  removeSavedButton.disabled = !savedRepositories.value;
+  updateSavedWorktreeButtons();
 });
 
 openSavedButton.addEventListener('click', () => {
@@ -72,6 +97,42 @@ removeSavedButton.addEventListener('click', async () => {
     renderSavedWorktrees(result.repositories, path);
   } catch {
     showWorktreeError('No se pudo quitar el repositorio guardado.');
+  }
+});
+
+renameSavedButton.addEventListener('click', () => {
+  const worktree = savedWorktrees.find(({ path }) => path === savedRepositories.value);
+  if (!worktree) return;
+  renameName.value = worktree.name ?? '';
+  renameName.placeholder = worktree.path.split('/').filter(Boolean).at(-1) || worktree.path;
+  renamePath.textContent = worktree.path;
+  renameDialog.showModal();
+  renameName.focus();
+});
+
+cancelRenameButton.addEventListener('click', () => renameDialog.close());
+
+renameForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const path = savedRepositories.value;
+  if (!path) return;
+
+  saveRenameButton.disabled = true;
+  cancelRenameButton.disabled = true;
+  try {
+    const result = await window.visorgit.renameSavedWorktree(path, renameName.value);
+    if (result.error) {
+      showWorktreeError(result.error);
+    } else {
+      showWorktreeError();
+      renderSavedWorktrees(result.repositories, path);
+      renameDialog.close();
+    }
+  } catch {
+    showWorktreeError('No se pudo guardar el nombre del worktree.');
+  } finally {
+    saveRenameButton.disabled = false;
+    cancelRenameButton.disabled = false;
   }
 });
 

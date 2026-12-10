@@ -3,7 +3,7 @@ const { stat } = require('node:fs/promises');
 const { join, posix } = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { openWorktree, readDiff, canDiscard, discardChanges, absoluteFilePath, openInCode, windowsPath } = require('./worktree');
-const { addSavedWorktree, loadSavedWorktrees, removeSavedWorktree, saveWorktrees } = require('./saved-worktrees');
+const { addSavedWorktree, loadSavedWorktrees, removeSavedWorktree, renameSavedWorktree, saveWorktrees } = require('./saved-worktrees');
 
 const page = 'visorgit://app/index.html';
 const assets = new Map(['index.html', 'renderer.js', 'diff-view.js', 'styles.css'].map((name) => [
@@ -97,6 +97,24 @@ app.whenReady().then(async () => {
     } catch {
       if (savedWorktrees === updated) savedWorktrees = previous;
       return { error: 'No se pudo guardar el cambio en la lista de repositorios.', repositories: savedWorktrees };
+    }
+    return { repositories: savedWorktrees };
+  });
+
+  ipcMain.handle('worktree:rename-saved', async (event, path, name) => {
+    if (!isAppWindow(event) || typeof path !== 'string' || typeof name !== 'string' || [...name].length > 80) {
+      return { error: 'El nombre visible no es válido.' };
+    }
+    const updated = renameSavedWorktree(savedWorktrees, path, name);
+    if (!updated) return { error: 'No se encontró el worktree guardado.' };
+
+    const previous = savedWorktrees;
+    savedWorktrees = updated;
+    try {
+      await persistSavedWorktrees();
+    } catch {
+      if (savedWorktrees === updated) savedWorktrees = previous;
+      return { error: 'No se pudo guardar el nombre del worktree.', repositories: savedWorktrees };
     }
     return { repositories: savedWorktrees };
   });

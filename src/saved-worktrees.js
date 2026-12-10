@@ -8,32 +8,29 @@ function normalizePath(path) {
     : undefined;
 }
 
+function normalizeName(name) {
+  if (typeof name !== 'string') return null;
+  const trimmed = name.trim();
+  return trimmed || null;
+}
+
 function normalizeSavedWorktrees(value) {
   if (!Array.isArray(value)) return [];
-  const repositories = new Set();
+  const worktrees = new Map();
   for (const entry of value) {
-    const path = normalizePath(entry);
-    if (path) repositories.add(path);
+    const path = normalizePath(typeof entry === 'string' ? entry : entry?.path);
+    if (path && !worktrees.has(path)) {
+      worktrees.set(path, { path, name: typeof entry === 'string' ? null : normalizeName(entry?.name) });
+    }
   }
-  return [...repositories];
+  return [...worktrees.values()];
 }
 
-async function loadSavedWorktrees(filePath) {
-  try {
-    const saved = JSON.parse(await readFile(filePath, 'utf8'));
-    return normalizeSavedWorktrees(saved?.repositories);
-  } catch (error) {
-    if (error.code === 'ENOENT') return [];
-    if (error instanceof SyntaxError) return [];
-    throw error;
-  }
-}
-
-async function saveWorktrees(filePath, repositories) {
+async function saveWorktrees(filePath, worktrees) {
   await mkdir(dirname(filePath), { recursive: true });
   const temporaryPath = `${filePath}.${randomUUID()}.tmp`;
   try {
-    await writeFile(temporaryPath, JSON.stringify({ version: 1, repositories }, null, 2), {
+    await writeFile(temporaryPath, JSON.stringify({ version: 2, repositories: worktrees }, null, 2), {
       encoding: 'utf8',
       flag: 'wx',
     });
@@ -44,14 +41,42 @@ async function saveWorktrees(filePath, repositories) {
   }
 }
 
-function addSavedWorktree(repositories, path) {
-  const normalizedPath = normalizePath(path);
-  if (!normalizedPath) return repositories;
-  return [normalizedPath, ...repositories.filter((saved) => saved !== normalizedPath)];
+async function loadSavedWorktrees(filePath) {
+  try {
+    const saved = JSON.parse(await readFile(filePath, 'utf8'));
+    const worktrees = normalizeSavedWorktrees(saved?.repositories);
+    if (saved?.version !== 2 || JSON.stringify(saved.repositories) !== JSON.stringify(worktrees)) {
+      await saveWorktrees(filePath, worktrees).catch(() => {});
+    }
+    return worktrees;
+  } catch (error) {
+    if (error.code === 'ENOENT' || error instanceof SyntaxError) return [];
+    throw error;
+  }
 }
 
-function removeSavedWorktree(repositories, path) {
-  return repositories.filter((saved) => saved !== normalizePath(path));
+function addSavedWorktree(worktrees, path) {
+  const normalizedPath = normalizePath(path);
+  if (!normalizedPath) return worktrees;
+  const existing = worktrees.find((worktree) => worktree.path === normalizedPath);
+  const updated = existing ?? { path: normalizedPath, name: null };
+  return [updated, ...worktrees.filter((worktree) => worktree.path !== normalizedPath)];
+}
+
+function removeSavedWorktree(worktrees, path) {
+  const normalizedPath = normalizePath(path);
+  return worktrees.filter((worktree) => worktree.path !== normalizedPath);
+}
+
+function renameSavedWorktree(worktrees, path, name) {
+  const normalizedPath = normalizePath(path);
+  if (!normalizedPath || (name !== null && typeof name !== 'string')) return undefined;
+  if (!worktrees.some((worktree) => worktree.path === normalizedPath)) return undefined;
+
+  const normalizedName = normalizeName(name);
+  return worktrees.map((worktree) => worktree.path === normalizedPath
+    ? { ...worktree, name: normalizedName }
+    : worktree);
 }
 
 module.exports = {
@@ -59,5 +84,6 @@ module.exports = {
   loadSavedWorktrees,
   normalizeSavedWorktrees,
   removeSavedWorktree,
+  renameSavedWorktree,
   saveWorktrees,
 };

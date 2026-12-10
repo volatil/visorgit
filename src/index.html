@@ -26,10 +26,25 @@
           <option value="">Todavía no hay repositorios guardados</option>
         </select>
         <button id="open-saved" type="button" disabled>Abrir guardado</button>
+        <button id="rename-saved" class="secondary-button" type="button" disabled>Renombrar</button>
         <button id="remove-saved" class="secondary-button" type="button" disabled>Quitar</button>
       </div>
     </div>
   </header>
+
+  <dialog id="rename-dialog" class="rename-dialog" aria-labelledby="rename-title">
+    <form id="rename-form">
+      <h2 id="rename-title">Renombrar worktree guardado</h2>
+      <label for="rename-name">Nombre visible</label>
+      <input id="rename-name" name="name" type="text" maxlength="80" autocomplete="off" spellcheck="false">
+      <p id="rename-path" class="rename-path"></p>
+      <p class="rename-hint">Deja el nombre vacío para volver a mostrar la ruta completa.</p>
+      <div class="rename-actions">
+        <button id="cancel-rename" class="secondary-button" type="button">Cancelar</button>
+        <button id="save-rename" type="submit">Guardar</button>
+      </div>
+    </form>
+  </dialog>
 
   <main class="workspace">
     <section class="changes" aria-labelledby="changes-title">

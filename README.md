@@ -13,7 +13,7 @@ npm start
 
 Pega la ruta de la raíz del árbol de trabajo en **Ruta del worktree en Ubuntu WSL** y pulsa **Abrir**. Acepta rutas POSIX (`/home/paulo/proyecto`), con barras invertidas (`\home\paulo\proyecto`) y rutas de red de WSL (`\\wsl.localhost\Ubuntu\home\paulo\proyecto`). Las normaliza y muestra en formato POSIX. Si un archivo tiene cambios tanto preparados como pendientes, la misma fila muestra ambos estados.
 
-Los repositorios se guardan automáticamente al abrirlos. Para volver a uno, selecciónalo en **Repositorios guardados** y pulsa **Abrir guardado**. Usa **Quitar** para eliminar una ruta de la lista sin cambiar el worktree.
+Los worktrees se guardan automáticamente al abrirlos. En **Repositorios guardados** aparecen agrupados por el nombre de su carpeta final. Puedes asignarles un nombre visible con **Renombrar**; esto no cambia la ruta ni la carpeta real. Para volver a uno, selecciónalo y pulsa **Abrir guardado**. Usa **Quitar** para eliminar una ruta de la lista sin cambiar el worktree.
 
 El menú de clic derecho permite copiar la ruta absoluta de WSL o la ruta relativa al árbol de trabajo, abrir el archivo en Visual Studio Code y abrir su carpeta en el Explorador. Para abrirlo en VS Code, el comando `code` debe estar disponible en Ubuntu WSL.
 

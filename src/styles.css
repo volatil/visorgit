@@ -56,6 +56,23 @@ select {
 .secondary-button { background: var(--raised); border-color: var(--border); color: var(--text); }
 .secondary-button:enabled:hover { background: #35445a; }
 
+.rename-dialog {
+  width: min(520px, calc(100% - 32px));
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.rename-dialog::backdrop { background: #0009; }
+.rename-dialog form { max-width: none; padding: 22px; }
+.rename-dialog h2 { margin: 0 0 18px; font-size: 18px; }
+.rename-dialog input { width: 100%; }
+.rename-path, .rename-hint { margin: 9px 0 0; color: var(--muted); font: 12px/1.5 var(--mono); overflow-wrap: anywhere; }
+.rename-hint { font: 12px/1.5 'Segoe UI', sans-serif; }
+.rename-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+
 label {
   display: block;
   margin-bottom: 6px;
