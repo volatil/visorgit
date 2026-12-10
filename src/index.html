@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Visor Git</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="diff-view.js" defer></script>
+  <script src="renderer.js" defer></script>
+</head>
+<body>
+  <header class="toolbar">
+    <h1>Visor Git</h1>
+    <form id="open-worktree">
+      <label for="path">Ruta del worktree en Ubuntu WSL</label>
+      <div class="path-controls">
+        <input id="path" name="path" type="text" placeholder="/home/usuario/proyecto" spellcheck="false" autocomplete="off" autofocus>
+        <button id="open" type="submit">Abrir</button>
+      </div>
+    </form>
+  </header>
+
+  <main class="workspace">
+    <section class="changes" aria-labelledby="changes-title">
+      <header class="changes-header">
+        <div class="changes-heading">
+          <h2 id="changes-title">Archivos con cambios</h2>
+          <span id="count" hidden></span>
+        </div>
+        <p id="branch" class="branch" hidden>Rama <bdi id="branch-name"></bdi></p>
+      </header>
+      <p id="message" class="message" role="status">Abre un worktree para ver sus cambios.</p>
+      <p id="error" class="message error" role="alert" hidden></p>
+      <ul id="files" class="files" aria-labelledby="changes-title"></ul>
+    </section>
+    <section id="details" class="details" aria-label="Cambios del archivo" hidden>
+      <header class="diff-header">
+        <h2 id="diff-path"></h2>
+        <div id="diff-tabs" class="diff-tabs" role="tablist" aria-label="Estado del archivo" hidden></div>
+      </header>
+      <div id="diff-panel" class="diff-panel">
+        <p id="diff-message" class="message" role="status" hidden></p>
+        <table id="diff-content" class="diff-content" aria-label="Diff" hidden>
+          <thead>
+            <tr><th scope="col">Antes</th><th scope="col">Después</th><th scope="col">Código</th></tr>
+          </thead>
+          <tbody id="diff-lines"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

@@ -1,0 +1,111 @@
+const { execFile } = require('node:child_process');
+const { join } = require('node:path');
+const { promisify } = require('node:util');
+const { parseStatus } = require('./git-status');
+const { parseDiff } = require('./git-diff');
+
+const run = promisify(execFile);
+const windows = process.env.SystemRoot || process.env.windir || 'C:\\Windows';
+const wslLaunchers = ['System32', 'Sysnative'].map((directory) => join(windows, directory, 'wsl.exe'));
+if (process.env.LOCALAPPDATA) {
+  wslLaunchers.push(join(process.env.LOCALAPPDATA, 'Microsoft', 'WindowsApps', 'wsl.exe'));
+}
+
+async function git(path, args, acceptChanges = false) {
+  const command = [
+    '-d', 'Ubuntu', '--exec', 'env', 'LC_ALL=C', 'git', '--no-optional-locks', '--literal-pathspecs',
+    '-c', 'core.fsmonitor=false', '-C', path, ...args,
+  ];
+  const options = {
+    encoding: 'buffer',
+    windowsHide: true,
+    timeout: 30_000,
+    maxBuffer: 32 * 1024 * 1024,
+  };
+
+  let missingLauncher;
+  for (const launcher of wslLaunchers) {
+    try {
+      const { stdout } = await run(launcher, command, options);
+      return stdout;
+    } catch (error) {
+      if (acceptChanges && error.code === 1 && (error.stdout.length || !error.stderr.length)) return error.stdout;
+      if (error.code !== 'ENOENT') throw error;
+      missingLauncher = error;
+    }
+  }
+  throw missingLauncher;
+}
+
+function diffViews(file) {
+  const views = [];
+  if (file.conflict) views.push('conflict');
+  else {
+    if (file.indexStatus) views.push('staged');
+    if (file.worktreeStatus) views.push('unstaged');
+  }
+  if (file.untracked) views.push('untracked');
+  return views;
+}
+
+async function openWorktree(path) {
+  if (typeof path !== 'string' || !path.startsWith('/') || path.includes('\0')) {
+    return { error: 'Ingresa una ruta absoluta de Ubuntu WSL, como /home/usuario/proyecto.' };
+  }
+
+  let location;
+  try {
+    location = await git(path, ['rev-parse', '--is-inside-work-tree', '--show-prefix']);
+  } catch (error) {
+    if (error.code === 'ENOENT') return { error: 'El visor no pudo iniciar wsl.exe.' };
+    if (error.killed) return { error: 'WSL tardó demasiado en responder.' };
+    return { error: 'No se pudo acceder a la ruta con Git en Ubuntu WSL.' };
+  }
+
+  if (location.toString('utf8') !== 'true\n\n') {
+    return { error: 'Ingresa la ruta de la raíz del árbol de trabajo Git.' };
+  }
+
+  try {
+    const stdout = await git(path, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all']);
+    const status = parseStatus(stdout);
+    for (const file of status.files) file.views = diffViews(file);
+    return { path, ...status };
+  } catch (error) {
+    if (error.killed) return { error: 'Git tardó demasiado en leer los cambios.' };
+    return { error: 'No se pudo leer el estado de Git en este árbol de trabajo.' };
+  }
+}
+
+async function readDiff(path, file, view) {
+  if (!file?.views.includes(view)) return { error: 'El estado seleccionado ya no está disponible.' };
+  if (file.unsupportedPath) return { error: 'La ruta del archivo no se puede representar en UTF-8.' };
+  if (view === 'untracked' && file.path.endsWith('/')) {
+    return { message: 'Git muestra esta carpeta como una sola entrada sin seguimiento.' };
+  }
+
+  const args = ['diff', '--patch', '--no-color', '--no-ext-diff', '--no-textconv', '--unified=3', '--submodule=short'];
+  const untracked = view === 'untracked';
+  if (untracked) args.push('--no-index', '--', '/dev/null', `./${file.path}`);
+  else {
+    if (view === 'staged') args.push('--cached');
+    if (view === 'conflict') args.push('--ours');
+    const status = view === 'staged' ? file.indexStatus : file.worktreeStatus;
+    if (status === 'R') args.push('--find-renames');
+    if (status === 'C') args.push('--find-copies');
+    args.push('--', file.path);
+    if (file.originalPath && (status === 'R' || status === 'C')) args.push(file.originalPath);
+  }
+
+  try {
+    const { hunks, binary } = parseDiff(await git(path, args, untracked));
+    if (hunks.length) return { hunks };
+    if (binary) return { message: 'Archivo binario. Git no ofrece un diff de texto.' };
+    return { message: untracked ? 'El archivo nuevo está vacío.' : 'Git no devolvió cambios de texto para este estado.' };
+  } catch (error) {
+    if (error.killed) return { error: 'Git tardó demasiado en leer el diff.' };
+    return { error: 'No se pudo leer el diff de este archivo.' };
+  }
+}
+
+module.exports = { openWorktree, readDiff };
