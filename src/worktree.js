@@ -28,6 +28,14 @@ function normalizeWorktreePath(value) {
   return path.replace(/\/{2,}/g, '/').replace(/\/+$/, '') || '/';
 }
 
+function normalizeWindowsDrivePath(value) {
+  if (typeof value !== 'string' || value.includes('\0')) return undefined;
+  const match = /^([a-z]):[\\/](.*)$/i.exec(value.trim());
+  if (!match) return undefined;
+  const remainder = match[2].replace(/[\\/]+/g, '\\');
+  return `${match[1].toUpperCase()}:\\${remainder}`;
+}
+
 async function runInWsl(args, acceptChanges = false) {
   const command = ['-d', distribution, '--exec', 'env', 'LC_ALL=C', ...args];
   const options = {
@@ -49,6 +57,16 @@ async function runInWsl(args, acceptChanges = false) {
     }
   }
   throw missingLauncher;
+}
+
+async function resolveWorktreePath(value) {
+  const path = normalizeWorktreePath(value);
+  if (path) return path;
+
+  const windowsPath = normalizeWindowsDrivePath(value);
+  if (!windowsPath) return undefined;
+  const converted = await runInWsl(['wslpath', '-u', windowsPath]);
+  return normalizeWorktreePath(converted.toString('utf8').trim());
 }
 
 function absoluteFilePath(worktreePath, relativePath) {
@@ -85,9 +103,18 @@ function diffViews(file) {
 }
 
 async function openWorktree(path) {
-  path = normalizeWorktreePath(path);
+  const windowsInput = normalizeWindowsDrivePath(path);
+  const inputPath = typeof path === 'string' ? path.trim() : '';
+  try {
+    path = await resolveWorktreePath(path);
+  } catch (error) {
+    if (error.code === 'ENOENT') return { error: 'El visor no pudo iniciar wsl.exe.', normalizedPath: inputPath };
+    if (error.killed) return { error: 'WSL tardó demasiado en responder.', normalizedPath: inputPath };
+    if (windowsInput) return { error: 'No se pudo convertir la ruta de Windows a Ubuntu WSL.', normalizedPath: inputPath };
+    return { error: 'No se pudo normalizar la ruta del árbol de trabajo.', normalizedPath: inputPath };
+  }
   if (!path) {
-    return { error: 'Ingresa una ruta POSIX de Ubuntu WSL o una ruta de red de Ubuntu.' };
+    return { error: 'Ingresa una ruta POSIX de Ubuntu WSL, una ruta de red de Ubuntu o una ruta absoluta de Windows.' };
   }
 
   let location;
@@ -196,4 +223,14 @@ async function discardChanges(worktree, file) {
   }
 }
 
-module.exports = { openWorktree, readDiff, canDiscard, discardChanges, absoluteFilePath, openInCode, windowsPath, normalizeWorktreePath };
+module.exports = {
+  openWorktree,
+  readDiff,
+  canDiscard,
+  discardChanges,
+  absoluteFilePath,
+  openInCode,
+  windowsPath,
+  normalizeWorktreePath,
+  normalizeWindowsDrivePath,
+};

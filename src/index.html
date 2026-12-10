@@ -13,11 +13,12 @@
   <header class="toolbar">
     <h1>Visor Git</h1>
     <form id="open-worktree">
-      <label for="path">Ruta del worktree en Ubuntu WSL</label>
+      <label for="path">Ruta del worktree Git (Ubuntu WSL o Windows)</label>
       <div class="path-controls">
         <input id="path" name="path" type="text" placeholder="/home/usuario/proyecto" spellcheck="false" autocomplete="off" autofocus>
         <button id="open" type="submit">Abrir</button>
       </div>
+      <p class="path-hint">También acepta rutas de Windows, por ejemplo C:\Users\paulo\Proyectos\busca_negocios.</p>
     </form>
     <div class="saved-repositories">
       <label for="saved-repos">Repositorios guardados</label>

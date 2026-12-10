@@ -11,7 +11,7 @@ npm ci
 npm start
 ```
 
-Pega la ruta de la raíz del árbol de trabajo en **Ruta del worktree en Ubuntu WSL** y pulsa **Abrir**. Acepta rutas POSIX (`/home/paulo/proyecto`), con barras invertidas (`\home\paulo\proyecto`) y rutas de red de WSL (`\\wsl.localhost\Ubuntu\home\paulo\proyecto`). Las normaliza y muestra en formato POSIX. Si un archivo tiene cambios tanto preparados como pendientes, la misma fila muestra ambos estados.
+Pega la ruta de la raíz del árbol de trabajo y pulsa **Abrir**. Acepta rutas POSIX de Ubuntu (`/home/paulo/proyecto`), con barras invertidas (`\home\paulo\proyecto`), rutas de red de WSL (`\\wsl.localhost\Ubuntu\home\paulo\proyecto`) y rutas de unidad de Windows (`C:\Users\paulo\Proyectos\busca_negocios`). Las rutas de Windows se convierten con `wslpath` y Git las lee desde Ubuntu WSL; la interfaz las muestra en formato POSIX. Si un archivo tiene cambios tanto preparados como pendientes, la misma fila muestra ambos estados.
 
 Los worktrees se guardan automáticamente al abrirlos. En **Repositorios guardados** aparecen agrupados por el nombre de su carpeta final. Puedes asignarles un nombre visible con **Renombrar**; esto no cambia la ruta ni la carpeta real. Para volver a uno, selecciónalo y pulsa **Abrir guardado**. Usa **Quitar** para eliminar una ruta de la lista sin cambiar el worktree.
 

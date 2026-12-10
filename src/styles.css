@@ -37,6 +37,7 @@ h1 {
 }
 
 form { max-width: 800px; }
+.path-hint { margin: 7px 0 0; color: var(--muted); font-size: 12px; }
 
 .saved-repositories { max-width: 1000px; margin-top: 14px; }
 .saved-controls { display: flex; flex-wrap: wrap; gap: 8px; }
