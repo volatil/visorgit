@@ -22,6 +22,13 @@ const pushBranchesForm = document.querySelector('#push-branches-form');
 const pushBranches = document.querySelector('#push-branches');
 const confirmPushButton = document.querySelector('#confirm-push');
 const savedRepositories = document.querySelector('#saved-repos');
+const savedRepoPicker = document.querySelector('#saved-repo-picker');
+const savedRepoTrigger = document.querySelector('#saved-repo-trigger');
+const savedRepoLabel = document.querySelector('#saved-repo-label');
+const savedRepoPopup = document.querySelector('#saved-repo-popup');
+const savedRepoSearch = document.querySelector('#saved-repo-search');
+const savedRepoOptions = document.querySelector('#saved-repo-options');
+const savedRepoEmpty = document.querySelector('#saved-repo-empty');
 const repositoryActions = document.querySelector('#repository-actions');
 const repositoryMenu = document.querySelector('#repository-menu');
 const repositoryMenuTrigger = repositoryActions.querySelector('summary');
@@ -127,13 +134,93 @@ function renderSavedWorktrees(repositories, selectedPath = savedRepositories.val
   }
 
   savedRepositories.value = [...savedRepositories.options].some(({ value }) => value === selectedPath) ? selectedPath : '';
+  syncSavedRepoPicker();
+  renderSavedRepoOptions();
   updateSavedWorktreeButtons();
+}
+
+function normalizeSearchText(value) {
+  return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase();
+}
+
+function syncSavedRepoPicker() {
+  const selected = savedRepositories.selectedOptions[0];
+  savedRepoLabel.textContent = selected?.textContent ||
+    (savedWorktrees.length ? 'Selecciona un repositorio guardado' : 'Todavía no hay repositorios guardados');
+  savedRepoTrigger.title = selected?.value && !selected.value.startsWith('group:') ? selected.value : '';
+  savedRepoTrigger.setAttribute('aria-label', `Repositorios guardados: ${savedRepoLabel.textContent}`);
+}
+
+function renderSavedRepoOptions() {
+  const query = normalizeSearchText(savedRepoSearch.value.trim());
+  const groups = new Map();
+  for (const worktree of savedWorktrees) {
+    const name = worktree.path.split('/').filter(Boolean).at(-1) || worktree.path;
+    if (!groups.has(name)) groups.set(name, []);
+    groups.get(name).push(worktree);
+  }
+
+  savedRepoOptions.replaceChildren();
+  let resultCount = 0;
+  for (const [name, worktrees] of groups) {
+    const matching = worktrees.filter((worktree) => {
+      const searchable = normalizeSearchText(`${worktree.name || ''} ${worktree.path} ${name}`);
+      return !query || searchable.includes(query);
+    });
+    if (!matching.length) continue;
+
+    const heading = document.createElement('li');
+    heading.className = 'saved-repo-group-heading';
+    heading.textContent = name;
+    heading.setAttribute('role', 'presentation');
+    savedRepoOptions.append(heading);
+
+    const groupNameMatches = !query || normalizeSearchText(name).includes(query);
+    if (worktrees.length > 1 && groupNameMatches) {
+      appendSavedRepoOption(`group:${name}`, `${name} · ${worktrees.length} worktrees`, name);
+      resultCount += 1;
+    }
+    for (const worktree of matching) {
+      appendSavedRepoOption(worktree.path, worktree.name || worktree.path, worktree.path);
+      resultCount += 1;
+    }
+  }
+  savedRepoEmpty.hidden = resultCount > 0;
+}
+
+function appendSavedRepoOption(value, label, title) {
+  const item = document.createElement('li');
+  item.className = 'saved-repo-option';
+  item.setAttribute('role', 'option');
+  item.setAttribute('aria-selected', String(savedRepositories.value === value));
+  item.tabIndex = 0;
+  item.dataset.savedRepoValue = value;
+  item.textContent = label;
+  item.title = title;
+  savedRepoOptions.append(item);
+}
+
+function openSavedRepoPicker() {
+  if (savedRepoTrigger.disabled) return;
+  savedRepoPopup.hidden = false;
+  savedRepoTrigger.setAttribute('aria-expanded', 'true');
+  savedRepoSearch.value = '';
+  renderSavedRepoOptions();
+  savedRepoSearch.focus();
+}
+
+function closeSavedRepoPicker(returnFocus = false) {
+  if (savedRepoPopup.hidden) return;
+  savedRepoPopup.hidden = true;
+  savedRepoTrigger.setAttribute('aria-expanded', 'false');
+  if (returnFocus) savedRepoTrigger.focus();
 }
 
 function updateSavedWorktreeButtons() {
   const busy = opening || writing;
   const canEdit = !busy && selectedSavedWorktree()?.type === 'worktree';
   savedRepositories.disabled = busy || !savedWorktrees.length;
+  savedRepoTrigger.disabled = savedRepositories.disabled;
   addSavedButton.disabled = busy;
   renameSavedButton.disabled = !canEdit;
   removeSavedButton.disabled = !canEdit;
@@ -153,6 +240,56 @@ repositoryActions.addEventListener('toggle', () => {
   if (repositoryActions.open) updateFileActionButtons();
 });
 
+savedRepoTrigger.addEventListener('click', () => {
+  if (savedRepoPopup.hidden) openSavedRepoPicker();
+  else closeSavedRepoPicker();
+});
+savedRepoTrigger.addEventListener('keydown', (event) => {
+  if (event.key !== 'ArrowDown' || savedRepoTrigger.disabled) return;
+  event.preventDefault();
+  openSavedRepoPicker();
+});
+savedRepoSearch.addEventListener('input', renderSavedRepoOptions);
+savedRepoSearch.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    closeSavedRepoPicker(true);
+  } else if (event.key === 'ArrowDown') {
+    const first = savedRepoOptions.querySelector('[role="option"]');
+    if (first) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+});
+savedRepoOptions.addEventListener('click', (event) => {
+  const option = event.target.closest('[role="option"]');
+  if (!option) return;
+  const value = option.dataset.savedRepoValue;
+  const changed = savedRepositories.value !== value;
+  savedRepositories.value = value;
+  syncSavedRepoPicker();
+  closeSavedRepoPicker(true);
+  if (changed) savedRepositories.dispatchEvent(new Event('change'));
+});
+savedRepoOptions.addEventListener('keydown', (event) => {
+  const current = event.target.closest('[role="option"]');
+  if (!current) return;
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    closeSavedRepoPicker(true);
+    return;
+  }
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+  const options = [...savedRepoOptions.querySelectorAll('[role="option"]')];
+  const index = options.indexOf(current);
+  const nextIndex = event.key === 'Home' ? 0 : event.key === 'End' ? options.length - 1 :
+    Math.max(0, Math.min(options.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1)));
+  event.preventDefault();
+  if (event.key === 'ArrowUp' && index === 0) savedRepoSearch.focus();
+  else options[nextIndex]?.focus();
+});
+
 repositoryMenu.addEventListener('click', (event) => {
   if (!event.target.closest('button:enabled')) return;
   repositoryActions.open = false;
@@ -167,7 +304,11 @@ closeShortcutsButton.addEventListener('click', () => shortcutsDialog.close());
 shortcutsDialog.addEventListener('close', () => repositoryMenuTrigger.focus());
 
 document.addEventListener('pointerdown', (event) => {
+  if (!savedRepoPicker.contains(event.target)) closeSavedRepoPicker();
   if (!repositoryActions.contains(event.target)) repositoryActions.open = false;
+});
+document.addEventListener('focusin', (event) => {
+  if (!savedRepoPicker.contains(event.target)) closeSavedRepoPicker();
 });
 
 repositoryActions.addEventListener('keydown', (event) => {
@@ -226,6 +367,8 @@ function finishWorktreeOpen() {
 }
 
 savedRepositories.addEventListener('change', () => {
+  syncSavedRepoPicker();
+  renderSavedRepoOptions();
   updateSavedWorktreeButtons();
   const selection = selectedSavedWorktree();
   if (!selection || opening || writing) return;
@@ -253,6 +396,7 @@ addSavedButton.addEventListener('click', async () => {
   }
   if (path) {
     savedRepositories.value = '';
+    syncSavedRepoPicker();
     await openSelectedWorktree(path);
   }
 });

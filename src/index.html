@@ -95,7 +95,18 @@
   <main class="workspace">
     <section class="changes" aria-labelledby="changes-title">
       <header class="toolbar">
-        <select id="saved-repos" aria-label="Repositorios guardados" disabled>
+        <div id="saved-repo-picker" class="saved-repo-picker">
+          <button id="saved-repo-trigger" class="saved-repo-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="saved-repo-options" disabled>
+            <span id="saved-repo-label">Todavía no hay repositorios guardados</span>
+            <span class="saved-repo-chevron" aria-hidden="true"></span>
+          </button>
+          <div id="saved-repo-popup" class="saved-repo-popup" hidden>
+            <input id="saved-repo-search" class="saved-repo-search" type="search" placeholder="Buscar repositorios..." aria-label="Buscar repositorios guardados" autocomplete="off" spellcheck="false">
+            <ul id="saved-repo-options" class="saved-repo-options" role="listbox" aria-label="Repositorios guardados"></ul>
+            <p id="saved-repo-empty" class="saved-repo-empty" hidden>No se encontraron repositorios.</p>
+          </div>
+        </div>
+        <select id="saved-repos" class="saved-repositories-native" aria-label="Repositorios guardados" aria-hidden="true" tabindex="-1" disabled>
           <option value="">Todavía no hay repositorios guardados</option>
         </select>
         <details id="repository-actions">

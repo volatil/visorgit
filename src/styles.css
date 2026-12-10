@@ -85,6 +85,90 @@ form { max-width: 800px; }
 .repository-menu button:enabled:hover { background: var(--raised); }
 .repository-menu button:disabled { color: var(--muted); opacity: .65; cursor: default; }
 
+.saved-repo-picker {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.saved-repositories-native { display: none; }
+
+.saved-repo-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  min-height: 38px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  background: #10151c;
+  color: inherit;
+  text-align: left;
+  font: 12px var(--mono);
+}
+.saved-repo-trigger:enabled:hover { background: #1b2532; }
+.saved-repo-trigger:disabled { cursor: default; opacity: .75; }
+#saved-repo-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.saved-repo-chevron {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-top: -4px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(45deg);
+}
+.saved-repo-popup {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 6px);
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  width: min(520px, calc(100vw - 36px));
+  max-height: min(65dvh, 560px);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  box-shadow: 0 8px 20px #0008;
+}
+.saved-repo-popup[hidden] { display: none; }
+.saved-repo-search {
+  flex: none;
+  width: calc(100% - 16px);
+  min-height: 36px;
+  margin: 8px;
+  font: 12px var(--mono);
+}
+.saved-repo-options {
+  min-height: 0;
+  overflow: auto;
+  margin: 0;
+  padding: 0 5px 5px;
+  list-style: none;
+}
+.saved-repo-group-heading {
+  padding: 8px 8px 4px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+.saved-repo-option {
+  min-height: 32px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  color: var(--text);
+  font: 11px/1.4 var(--mono);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.saved-repo-option:hover, .saved-repo-option[aria-selected='true'] { background: #28394f; }
+.saved-repo-option:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.saved-repo-empty { margin: 0; padding: 10px 12px 14px; color: var(--muted); font-size: 12px; }
+
 select {
   flex: 1;
   min-width: 0;
@@ -173,6 +257,9 @@ button:disabled {
   color: var(--muted);
   cursor: wait;
 }
+
+.toolbar .saved-repo-trigger:enabled:hover { background: #1b2532; }
+.toolbar .saved-repo-trigger:disabled { background: #10151c; color: var(--muted); cursor: default; }
 
 input:focus-visible, select:focus-visible, button:focus-visible, summary:focus-visible {
   outline: 2px solid var(--focus);
