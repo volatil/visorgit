@@ -9,7 +9,6 @@ const message = document.querySelector('#message');
 const errorMessage = document.querySelector('#error');
 const files = document.querySelector('#files');
 const savedRepositories = document.querySelector('#saved-repos');
-const openSavedButton = document.querySelector('#open-saved');
 const renameSavedButton = document.querySelector('#rename-saved');
 const removeSavedButton = document.querySelector('#remove-saved');
 const renameDialog = document.querySelector('#rename-dialog');
@@ -74,15 +73,11 @@ function renderSavedWorktrees(repositories, selectedPath = pathInput.value) {
 }
 
 function updateSavedWorktreeButtons() {
-  const selected = savedRepositories.value;
-  const isGroup = selected.startsWith('group:');
   const loading = openButton.disabled;
-  const canOpen = Boolean(selected) && !loading;
+  const canEdit = !loading && selectedSavedWorktree()?.type === 'worktree';
   savedRepositories.disabled = loading || !savedWorktrees.length;
-  openSavedButton.textContent = isGroup ? 'Abrir grupo' : 'Abrir guardado';
-  openSavedButton.disabled = !canOpen;
-  renameSavedButton.disabled = !canOpen || isGroup;
-  removeSavedButton.disabled = !canOpen || isGroup;
+  renameSavedButton.disabled = !canEdit;
+  removeSavedButton.disabled = !canEdit;
 }
 
 function selectedSavedWorktree() {
@@ -114,11 +109,6 @@ function finishWorktreeOpen() {
 
 savedRepositories.addEventListener('change', () => {
   updateSavedWorktreeButtons();
-  const selection = selectedSavedWorktree();
-  if (selection?.type === 'group') void openSavedGroup(selection.name);
-});
-
-openSavedButton.addEventListener('click', () => {
   const selection = selectedSavedWorktree();
   if (!selection || openButton.disabled) return;
   if (selection.type === 'group') {
