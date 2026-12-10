@@ -58,6 +58,14 @@
       <p id="message" class="message" role="status">Abre un worktree para ver sus cambios.</p>
       <p id="error" class="message error" role="alert" hidden></p>
       <ul id="files" class="files" aria-labelledby="changes-title"></ul>
+      <form id="push-form" class="push-form">
+        <label for="commit-message">Mensaje del commit</label>
+        <div class="push-controls">
+          <input id="commit-message" type="text" maxlength="500" required autocomplete="off">
+          <button id="push" type="submit" disabled>Pushear</button>
+        </div>
+        <p id="push-status" class="push-status" role="status" hidden></p>
+      </form>
     </section>
     <section id="details" class="details" aria-label="Cambios del archivo" hidden>
       <header class="diff-header">

@@ -223,11 +223,84 @@ async function discardChanges(worktree, file) {
   }
 }
 
+function canCommitFile(file) {
+  return Boolean(file && !file.conflict && !file.submodule && !file.unsupportedPath && !file.path.endsWith('/'));
+}
+
+async function commitAndPush(worktree, fileIds, message) {
+  const { path } = worktree;
+  const current = await openWorktree(path);
+  if (current.error) return { error: current.error };
+  if (!current.branch || current.branch !== worktree.branch || current.head !== worktree.head) {
+    return { error: 'La rama o el último commit cambió. Actualiza la lista y vuelve a intentarlo.' };
+  }
+  if (current.files.some(({ conflict }) => conflict)) return { error: 'Resuelve los conflictos antes de crear el commit.' };
+  const selectedIds = new Set(fileIds);
+  const selected = fileIds.map((id) => current.files.find((file) => file.id === id));
+  if (!selected.every(canCommitFile)) return { error: 'Uno de los archivos seleccionados ya no se puede incluir.' };
+
+  const paths = new Set(selected.map((file) => file.path));
+  const renamedSources = new Set();
+  for (const { originalPath, indexStatus, worktreeStatus } of selected) {
+    if (originalPath && !paths.has(originalPath) && (indexStatus === 'R' || worktreeStatus === 'R')) {
+      renamedSources.add(originalPath);
+    }
+  }
+  const commitPaths = [...paths, ...renamedSources];
+  if (current.files.some((file) => !selectedIds.has(file.id) &&
+      commitPaths.some((path) => file.path === path || file.path.startsWith(`${path}/`)))) {
+    return { error: 'La selección se cruza con otros cambios. Incluye también los archivos relacionados.' };
+  }
+
+  let committed = false;
+  try {
+    for (const source of renamedSources) {
+      const absolute = absoluteFilePath(path, source);
+      try {
+        await runInWsl(['test', '!', '-e', absolute, '-a', '!', '-L', absolute]);
+      } catch (error) {
+        if (error.code !== 1) throw error;
+        return { error: 'La ruta de origen de un renombre volvió a aparecer. Revisa qué archivos quieres incluir.' };
+      }
+    }
+
+    const ref = `refs/heads/${current.branch}`;
+    const upstream = await git(path, ['for-each-ref', '--format=%(upstream:remotename)%00%(upstream:remoteref)', ref]);
+    const [remote, destination] = upstream.toString('utf8').trimEnd().split('\0');
+    const pushRemote = remote || 'origin';
+    const pushRef = destination || ref;
+    if (pushRemote === '.' || !pushRef.startsWith('refs/heads/')) {
+      return { error: 'Configura una rama remota de seguimiento para poder hacer push.' };
+    }
+    await git(path, ['remote', 'get-url', '--push', '--', pushRemote]);
+
+    const newPaths = selected.filter(({ untracked }) => untracked).map((file) => file.path);
+    if (newPaths.length) await git(path, ['add', '--intent-to-add', '--', ...newPaths]);
+    await git(path, ['commit', '--only', '-m', message, '--', ...commitPaths]);
+    committed = true;
+    await git(path, [
+      'push', '--no-follow-tags', '--recurse-submodules=no', ...(remote ? [] : ['--set-upstream']),
+      '--', pushRemote, `${ref}:${pushRef}`,
+    ]);
+    return { committed, branch: current.branch };
+  } catch (error) {
+    return {
+      committed,
+      error: error.killed
+        ? 'Git tardó demasiado. Revisa el estado de la rama antes de volver a intentarlo.'
+        : committed ? 'Commit creado. Git rechazó el push. Revisa el acceso a la rama remota.' :
+          'No se pudo crear el commit. Revisa el estado y la configuración de Git.',
+    };
+  }
+}
+
 module.exports = {
   openWorktree,
   readDiff,
   canDiscard,
   discardChanges,
+  canCommitFile,
+  commitAndPush,
   absoluteFilePath,
   openInCode,
   windowsPath,

@@ -8,6 +8,10 @@ const changesTitle = document.querySelector('#changes-title');
 const message = document.querySelector('#message');
 const errorMessage = document.querySelector('#error');
 const files = document.querySelector('#files');
+const pushForm = document.querySelector('#push-form');
+const commitMessage = document.querySelector('#commit-message');
+const pushButton = document.querySelector('#push');
+const pushStatus = document.querySelector('#push-status');
 const savedRepositories = document.querySelector('#saved-repos');
 const renameSavedButton = document.querySelector('#rename-saved');
 const removeSavedButton = document.querySelector('#remove-saved');
@@ -24,6 +28,8 @@ let refreshAgain = false;
 let savedRepositoriesRevision = 0;
 let savedWorktrees = [];
 let activeView;
+let pushing = false;
+let checkedFiles = new Set();
 
 const changes = {
   A: 'Agregado',
@@ -96,6 +102,9 @@ function prepareWorktreeOpen(messageText) {
   branch.hidden = true;
   count.hidden = true;
   files.replaceChildren();
+  checkedFiles.clear();
+  showPushStatus();
+  updatePushButton();
   resetDiff();
   message.textContent = messageText;
   message.hidden = false;
@@ -178,6 +187,7 @@ renameForm.addEventListener('submit', async (event) => {
 
 function renderFile(file, worktreePath, worktreeLabel = '', showWorktreeContext = false) {
   const row = document.createElement('li');
+  row.className = 'file-row';
   const select = document.createElement('button');
   select.type = 'button';
   select.className = 'file-select';
@@ -214,8 +224,82 @@ function renderFile(file, worktreePath, worktreeLabel = '', showWorktreeContext 
 
   select.append(path, states);
   row.append(select);
+  if (!file.conflict && !file.submodule && !file.unsupportedPath && !file.path.endsWith('/')) {
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.className = 'commit-file';
+    checkbox.dataset.path = worktreePath;
+    checkbox.dataset.id = file.id;
+    checkbox.checked = checkedFiles.has(fileSelectionKey(checkbox));
+    checkbox.disabled = pushing;
+    checkbox.setAttribute('aria-label', `Incluir ${file.path} en el commit`);
+    row.prepend(checkbox);
+  }
   return row;
 }
+
+function fileSelectionKey(checkbox) {
+  return JSON.stringify([checkbox.dataset.path, checkbox.dataset.id]);
+}
+
+function updatePushButton() {
+  checkedFiles = new Set([...files.querySelectorAll('.commit-file:checked')].map(fileSelectionKey));
+  pushButton.disabled = pushing || !checkedFiles.size;
+}
+
+function showPushStatus(text = '', error = false) {
+  pushStatus.textContent = text;
+  pushStatus.hidden = !text;
+  pushStatus.classList.toggle('error', error);
+}
+
+files.addEventListener('change', updatePushButton);
+
+pushForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (pushButton.disabled || openButton.disabled) return;
+  const message = commitMessage.value.trim();
+  if (!message) {
+    showPushStatus('Escribe un mensaje para el commit.', true);
+    commitMessage.focus();
+    return;
+  }
+  const selections = [...files.querySelectorAll('.commit-file:checked')].map(({ dataset }) => ({
+    path: dataset.path,
+    id: dataset.id,
+  }));
+  pushing = true;
+  openButton.disabled = true;
+  pathInput.readOnly = true;
+  commitMessage.readOnly = true;
+  for (const checkbox of files.querySelectorAll('.commit-file')) checkbox.disabled = true;
+  updateSavedWorktreeButtons();
+  updatePushButton();
+  showPushStatus('Creando commit y haciendo push…');
+  try {
+    const result = await window.visorgit.pushFiles(selections, message);
+    if (result.error) {
+      showPushStatus(result.error, true);
+    } else {
+      const failed = result.results.some(({ error }) => error);
+      if (!failed) commitMessage.value = '';
+      const lines = result.results.map(({ path, branch, error }) => {
+        const outcome = error || `Push completado en ${branch}.`;
+        return result.results.length > 1 ? `${path}\n${outcome}` : outcome;
+      });
+      showPushStatus(lines.join('\n\n'), failed);
+    }
+  } catch {
+    showPushStatus('No se pudo confirmar el resultado del commit y push. Revisa el estado de Git.', true);
+  } finally {
+    await refreshWorktree();
+    pushing = false;
+    commitMessage.readOnly = false;
+    for (const checkbox of files.querySelectorAll('.commit-file')) checkbox.disabled = false;
+    updatePushButton();
+    finishWorktreeOpen();
+  }
+});
 
 function showWorktreeError(error = '') {
   errorMessage.textContent = error;
@@ -240,7 +324,7 @@ function renderWorktree(result) {
   let retained;
   for (const file of result.files) {
     const row = renderFile(file, result.path);
-    const button = row.firstElementChild;
+    const button = row.querySelector('.file-select');
     if (file.id === focusedId && result.path === focusedPath) focusedButton = button;
     if (file.id === diffSelection?.file.id && result.path === diffSelection.worktreePath) {
       retained = { path: result.path, file, button };
@@ -248,6 +332,7 @@ function renderWorktree(result) {
     rows.append(row);
   }
   files.replaceChildren(rows);
+  updatePushButton();
   files.scrollTop = scrollTop;
   focusedButton?.focus({ preventScroll: true });
   if (retained) retainDiffFile(retained.path, retained.path, retained.file, retained.button, false);
@@ -314,7 +399,7 @@ function renderWorktreeGroup(groupName, members) {
     const label = member.name ? `${member.name} · ${member.path}` : member.path;
     for (const file of member.files) {
       const row = renderFile(file, member.path, label, true);
-      const button = row.firstElementChild;
+      const button = row.querySelector('.file-select');
       if (file.id === focusedId && member.path === focusedPath) focusedButton = button;
       if (file.id === diffSelection?.file.id && member.path === diffSelection.worktreePath) {
         retained = { path: member.path, label, file, button };
@@ -324,6 +409,7 @@ function renderWorktreeGroup(groupName, members) {
   }
 
   files.replaceChildren(rows);
+  updatePushButton();
   files.scrollTop = scrollTop;
   focusedButton?.focus({ preventScroll: true });
   if (retained) retainDiffFile(retained.path, retained.label, retained.file, retained.button, true);

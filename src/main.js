@@ -2,7 +2,7 @@ const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net, 
 const { stat } = require('node:fs/promises');
 const { join, posix } = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { openWorktree, readDiff, canDiscard, discardChanges, absoluteFilePath, openInCode, windowsPath } = require('./worktree');
+const { openWorktree, readDiff, canDiscard, discardChanges, commitAndPush, absoluteFilePath, openInCode, windowsPath } = require('./worktree');
 const {
   addSavedWorktree,
   findSavedWorktreeGroup,
@@ -67,6 +67,7 @@ app.whenReady().then(async () => {
 
   let latestOpen = 0;
   let discarding = false;
+  let pushing = false;
   function activeWorktreeMap(members) {
     return new Map(members.filter(({ error }) => !error).map((member) => [member.path, member]));
   }
@@ -75,6 +76,7 @@ app.whenReady().then(async () => {
     if (!isAppWindow(event)) {
       return { error: 'No se pudo abrir el árbol de trabajo desde esta ventana.' };
     }
+    if (pushing) return { error: 'Espera a que termine el push.' };
     const request = ++latestOpen;
     const selection = { type: 'worktree', worktrees: [] };
     activeSelection = selection;
@@ -101,6 +103,7 @@ app.whenReady().then(async () => {
     if (!isAppWindow(event) || typeof groupName !== 'string') {
       return { error: 'No se pudo abrir el grupo desde esta ventana.' };
     }
+    if (pushing) return { error: 'Espera a que termine el push.' };
     const worktrees = findSavedWorktreeGroup(savedWorktrees, groupName);
     if (!worktrees) return { error: 'El grupo ya no contiene varios worktrees guardados.' };
 
@@ -187,6 +190,37 @@ app.whenReady().then(async () => {
     return readDiff(path, file, view, fingerprintOnly === true);
   });
 
+  ipcMain.handle('worktree:push', async (event, selections, message) => {
+    if (!isAppWindow(event)) return { error: 'No se pudo iniciar el push desde esta ventana.' };
+    if (pushing || discarding) return { error: 'Espera a que termine la operación en curso.' };
+    if (!Array.isArray(selections) || !selections.length ||
+        typeof message !== 'string' || !message.trim() || message.length > 500 || message.includes('\0')) {
+      return { error: 'Selecciona archivos y escribe un mensaje para el commit.' };
+    }
+
+    const worktrees = new Map();
+    for (const selection of selections) {
+      const worktree = activeWorktrees.get(selection?.path);
+      if (!worktree || typeof selection.id !== 'string' || !worktree.files.some(({ id }) => id === selection.id)) {
+        return { error: 'La selección cambió. Actualiza la lista y vuelve a intentarlo.' };
+      }
+      if (!worktrees.has(worktree)) worktrees.set(worktree, new Set());
+      worktrees.get(worktree).add(selection.id);
+    }
+
+    pushing = true;
+    try {
+      const results = [];
+      for (const [worktree, ids] of worktrees) {
+        const result = await commitAndPush(worktree, [...ids], message.trim());
+        results.push({ path: worktree.path, ...result });
+      }
+      return { results };
+    } finally {
+      pushing = false;
+    }
+  });
+
   function showFileError(message) {
     if (window.isDestroyed()) return;
     return dialog.showMessageBox(window, { type: 'error', message, buttons: ['Aceptar'] }).catch(() => {});
@@ -200,7 +234,7 @@ app.whenReady().then(async () => {
   }
 
   async function confirmDiscard(session, path, fileId) {
-    if (discarding || session !== latestOpen) return;
+    if (discarding || pushing || session !== latestOpen) return;
     const active = activeWorktrees.get(path);
     const file = active?.files.find(({ id }) => id === fileId);
     if (!active || !canDiscard(active, file)) return;
@@ -273,7 +307,7 @@ app.whenReady().then(async () => {
       { type: 'separator' },
       {
         label: 'Descartar cambios',
-        enabled: !discarding && canDiscard(worktree, file),
+        enabled: !discarding && !pushing && canDiscard(worktree, file),
         click: () => { void confirmDiscard(session, path, fileId); },
       },
     ]).popup({ window });
