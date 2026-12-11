@@ -19,6 +19,7 @@ test('el descarte solo se ofrece para archivos individuales que se pueden restau
     `1 D. N... 160000 000000 000000 ${head} ${head} submodulo`,
     `2 R. ${tracked} R100 destino.txt`,
     'origen.txt',
+    `u UU N... 100644 100644 100644 100644 ${head} ${head} ${head} conflicto.txt`,
     '? nuevo.txt',
     '',
   ];
@@ -27,6 +28,7 @@ test('el descarte solo se ofrece para archivos individuales que se pueden restau
   assert.deepEqual(worktree.files.filter((file) => canDiscard(worktree, file)).map(({ path }) => path), [
     'modificado.txt',
     'eliminado.txt',
+    'conflicto.txt',
     'nuevo.txt',
   ]);
 });
@@ -81,4 +83,48 @@ test('lee y descarta cambios con Git local y conserva los archivos fuera del wor
     assert.match((await discardChanges(before, nested)).error, /enlace/);
     assert.equal(await readFile(join(outside, 'archivo.txt'), 'utf8'), 'fuera');
   }
+});
+
+test('permite descartar un conflicto y restaurar la versión de HEAD sin crear un commit', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'visorgit-discard-conflict-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const repo = join(root, 'repo');
+  await mkdir(repo);
+  const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', windowsHide: true });
+  git('init', '-b', 'main');
+  git('config', 'user.name', 'Visor Git');
+  git('config', 'user.email', 'visor@example.test');
+  git('config', 'commit.gpgsign', 'false');
+  await writeFile(join(repo, 'README.md'), 'base\n');
+  await writeFile(join(repo, 'eliminado.txt'), 'base\n');
+  git('add', '--', 'README.md', 'eliminado.txt');
+  git('commit', '-m', 'base');
+  git('checkout', '-b', 'incoming');
+  await writeFile(join(repo, 'README.md'), 'remoto\n');
+  await writeFile(join(repo, 'eliminado.txt'), 'remoto\n');
+  git('add', '--', 'README.md', 'eliminado.txt');
+  git('commit', '-m', 'cambio remoto');
+  git('checkout', 'main');
+  await writeFile(join(repo, 'README.md'), 'local\n');
+  git('rm', '--', 'eliminado.txt');
+  git('add', '--', 'README.md');
+  git('commit', '-m', 'cambio local');
+  const head = git('rev-parse', 'HEAD').trim();
+  assert.throws(() => git('merge', '--no-edit', 'incoming'));
+
+  const worktree = await openWorktree(repo);
+  const conflict = worktree.files.find(({ path }) => path === 'README.md');
+  const deletionConflict = worktree.files.find(({ path }) => path === 'eliminado.txt');
+  assert.equal(conflict.conflict, true);
+  assert.equal(deletionConflict.conflict, true);
+  assert.equal(canDiscard(worktree, conflict), true);
+  assert.equal(canDiscard(worktree, deletionConflict), true);
+
+  assert.deepEqual(await discardChanges(worktree, conflict), {});
+  assert.deepEqual(await discardChanges(worktree, deletionConflict), {});
+  assert.equal(git('rev-parse', 'HEAD').trim(), head);
+  assert.equal((await readFile(join(repo, 'README.md'), 'utf8')).replace(/\r\n/g, '\n'), 'local\n');
+  assert.equal(git('status', '--porcelain', '--', 'README.md').trim(), '');
+  await assert.rejects(readFile(join(repo, 'eliminado.txt')), { code: 'ENOENT' });
+  assert.equal(git('status', '--porcelain', '--', 'eliminado.txt').trim(), '');
 });

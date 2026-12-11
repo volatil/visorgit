@@ -282,6 +282,37 @@ test('conserva el stash y ofrece VS Code cuando los cambios restaurados entran e
   assert.match(await git(repo.local, ['stash', 'list', '--format=%gs']), /Visor Git Fetch-Pull/);
 });
 
+test('ofrece resolver en VS Code cuando ya hay conflictos antes de hacer pull', async (t) => {
+  const repo = await fixture(t);
+  if (!repo) return;
+  const publisher = join(repo.root, 'publicador');
+  await git(repo.root, ['clone', '--branch', 'main', join(repo.root, 'remoto.git'), publisher]);
+  await writeFile(join(publisher, 'objetivo.txt'), 'remoto\n');
+  await git(publisher, ['add', '--', 'objetivo.txt']);
+  await git(publisher, ['-c', 'user.name=Visor Git', '-c', 'user.email=visor@example.test',
+    '-c', 'commit.gpgsign=false', 'commit', '-m', 'Cambio remoto']);
+  await git(publisher, ['push', 'origin', 'main']);
+
+  await writeFile(join(repo.local, 'objetivo.txt'), 'local\n');
+  await git(repo.local, ['add', '--', 'objetivo.txt']);
+  await git(repo.local, ['-c', 'user.name=Visor Git', '-c', 'user.email=visor@example.test',
+    '-c', 'commit.gpgsign=false', 'commit', '-m', 'Cambio local']);
+  await git(repo.local, ['fetch', 'origin']);
+  await assert.rejects(git(repo.local, ['merge', '--no-edit', 'origin/main']));
+  const conflicted = await openWorktree(repo.local);
+  assert.equal(conflicted.files.find(({ path }) => path === 'objetivo.txt').conflict, true);
+  let opened;
+
+  const result = await fetchAndPullWorktree(conflicted, {
+    onConflicts: async (details) => { opened = details; },
+  });
+
+  assert.match(result.error, /conflictos existentes/i);
+  assert.deepEqual(opened.files, ['objetivo.txt']);
+  assert.equal(opened.stash, undefined);
+  assert.equal((await openWorktree(repo.local)).files.find(({ path }) => path === 'objetivo.txt').conflict, true);
+});
+
 test('conserva el stash y ofrece VS Code si un archivo local sin seguimiento choca con uno remoto', async (t) => {
   const repo = await fixture(t);
   if (!repo) return;
@@ -306,6 +337,46 @@ test('conserva el stash y ofrece VS Code si un archivo local sin seguimiento cho
   assert.equal(await git(repo.local, ['rev-parse', 'HEAD']), await git(publisher, ['rev-parse', 'HEAD']));
   assert.equal(await git(repo.local, ['show', 'HEAD:nuevo.txt']), 'remoto');
   assert.equal(await git(repo.local, ['stash', 'list', '--format=%H']).then((list) => list.split('\n').includes(opened.stash)), true);
+  assert.match(await git(repo.local, ['stash', 'list', '--format=%gs']), /Visor Git Fetch-Pull/);
+});
+
+test('permite confirmar el contenido resuelto y hacer push después del conflicto de stash', async (t) => {
+  const repo = await fixture(t);
+  if (!repo) return;
+  const publisher = join(repo.root, 'publicador');
+  await git(repo.root, ['clone', '--branch', 'main', join(repo.root, 'remoto.git'), publisher]);
+  await writeFile(join(publisher, 'objetivo.txt'), 'remoto\n');
+  await git(publisher, ['add', '--', 'objetivo.txt']);
+  await git(publisher, ['-c', 'user.name=Visor Git', '-c', 'user.email=visor@example.test',
+    '-c', 'commit.gpgsign=false', 'commit', '-m', 'Cambio remoto']);
+  await git(publisher, ['push', 'origin', 'main']);
+  await writeFile(join(repo.local, 'objetivo.txt'), 'local\n');
+  const beforePull = await openWorktree(repo.local);
+  const pulled = await fetchAndPullWorktree(beforePull, {
+    confirmStash: async () => true,
+    onConflicts: async () => {},
+  });
+  assert.match(pulled.error, /conflicto/i);
+
+  await writeFile(join(repo.local, 'objetivo.txt'), 'contenido combinado\n');
+  const resolved = await openWorktree(repo.local);
+  const conflict = resolved.files.find(({ path }) => path === 'objetivo.txt');
+  assert.equal(conflict.conflict, true);
+  assert.match((await commitFiles(resolved, [conflict.id], 'Resolver conflicto')).error, /confirma/i);
+
+  const committed = await commitFiles(resolved, [conflict.id], 'Resolver conflicto', [conflict.id]);
+  assert.equal(committed.error, undefined);
+  let refreshed = await openWorktree(repo.local);
+  assert.equal(refreshed.files.some(({ conflict: isConflict }) => isConflict), false);
+  assert.equal(refreshed.push.ahead, 1);
+  assert.equal(await git(repo.local, ['show', 'HEAD:objetivo.txt']), 'contenido combinado');
+  assert.equal(await git(repo.local, ['rev-parse', 'HEAD^']), await git(publisher, ['rev-parse', 'HEAD']));
+
+  const pushed = await pushBranch(refreshed);
+  assert.equal(pushed.error, undefined);
+  refreshed = await openWorktree(repo.local);
+  assert.equal(refreshed.push.ahead, 0);
+  assert.equal(await git(join(repo.root, 'remoto.git'), ['rev-parse', 'refs/heads/main']), refreshed.head);
   assert.match(await git(repo.local, ['stash', 'list', '--format=%gs']), /Visor Git Fetch-Pull/);
 });
 

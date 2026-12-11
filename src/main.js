@@ -277,17 +277,22 @@ app.whenReady().then(async () => {
           confirm: true,
         }),
         onConflicts: async ({ repo, files, stash }) => {
+          const stashDetails = stash
+            ? `\n\nSe conservó el respaldo en git stash (${stash.slice(0, 7)}).`
+            : '';
           const shouldOpenInCode = await showAppDialog({
-            title: 'Conflictos al restaurar los cambios',
-            message: 'El pull se completó, pero algunos cambios locales entraron en conflicto al restaurarlos.',
-            detail: `${repo.name ? `${repo.name}\n` : ''}${repo.path}\n\n${files.join('\n')}\n\nSe conservó el respaldo en git stash (${stash.slice(0, 7)}).`,
-            action: 'Abrir en VS Code',
+            title: stash ? 'Conflictos al restaurar los cambios' : 'Conflictos pendientes',
+            message: stash
+              ? 'El pull se completó, pero algunos cambios locales entraron en conflicto al restaurarlos. Puedes abrir los archivos afectados para resolverlos.'
+              : 'Hay conflictos sin resolver. Abre los archivos afectados para resolverlos antes de continuar.',
+            detail: `${repo.name ? `${repo.name}\n` : ''}${repo.path}\n\n${files.join('\n')}${stashDetails}`,
+            action: 'Resolver en VS Code',
             cancelAction: 'Cerrar',
             confirm: true,
           });
           if (!shouldOpenInCode) return;
           try {
-            await openInCode(repo.path);
+            await openInCode(repo.path, files);
           } catch {
             return process.platform === 'win32'
               ? 'No se pudo abrir VS Code. Comprueba que el comando code esté disponible en Ubuntu WSL.'
@@ -319,7 +324,7 @@ app.whenReady().then(async () => {
     }
   });
 
-  ipcMain.handle('worktree:commit', (event, selections, message) => {
+  ipcMain.handle('worktree:commit', async (event, selections, message) => {
     if (!isAppWindow(event)) return { error: 'No se pudo iniciar el commit desde esta ventana.' };
     if (writing || discarding) return { error: 'Espera a que termine la operación en curso.' };
     if (!Array.isArray(selections) || !selections.length ||
@@ -337,7 +342,37 @@ app.whenReady().then(async () => {
       worktrees.get(worktree).add(selection.id);
     }
 
-    return writeWorktrees(worktrees.keys(), (worktree) => commitFiles(worktree, [...worktrees.get(worktree)], message.trim()));
+    const confirmedConflictIds = new Map();
+    const conflictDetails = [];
+    for (const [worktree, selectedIds] of worktrees) {
+      const conflicts = worktree.files.filter(({ conflict }) => conflict);
+      if (conflicts.some(({ id }) => !selectedIds.has(id))) {
+        return { error: 'Incluye todos los archivos en conflicto en la selección, o resuélvelos antes de crear el commit.' };
+      }
+      if (conflicts.length) {
+        confirmedConflictIds.set(worktree, conflicts.map(({ id }) => id));
+        conflictDetails.push(`${worktree.path}\n${conflicts.map(({ path }) => path).join('\n')}`);
+      }
+    }
+
+    if (conflictDetails.length) {
+      const confirmed = await showAppDialog({
+        title: 'Confirmar archivos resueltos',
+        message: 'Se preparará el contenido actual de estos archivos y se incluirá en el commit.',
+        detail: `${conflictDetails.join('\n\n')}\n\nAsegúrate de haber resuelto los cambios en VS Code y quitado los marcadores de conflicto.`,
+        action: 'Preparar y crear commit',
+        cancelAction: 'Cancelar',
+        confirm: true,
+      });
+      if (!confirmed) return { cancelled: true, message: 'Commit cancelado. No se preparó ni confirmó ningún archivo.' };
+    }
+
+    return writeWorktrees(worktrees.keys(), (worktree) => commitFiles(
+      worktree,
+      [...worktrees.get(worktree)],
+      message.trim(),
+      confirmedConflictIds.get(worktree) ?? [],
+    ));
   });
 
   ipcMain.handle('worktree:push', (event, selections) => {
@@ -406,10 +441,16 @@ app.whenReady().then(async () => {
     try {
       const confirmed = await showAppDialog({
         title: 'Descartar cambios',
-        message: file.untracked ? '¿Eliminar este archivo sin seguimiento?' : '¿Descartar los cambios de este archivo?',
+        message: file.untracked
+          ? '¿Eliminar este archivo sin seguimiento?'
+          : file.conflict
+            ? '¿Descartar el conflicto y restaurar la versión actual de HEAD?'
+            : '¿Descartar los cambios de este archivo?',
         detail: `${file.path}\n\n${file.untracked
           ? 'Se eliminará del disco y Git no tiene una versión para restaurarlo.'
-          : 'Se restaurará la versión del último commit. Se perderán sus cambios preparados y pendientes.'}`,
+          : file.conflict
+            ? 'Se quitará el conflicto y se perderán los cambios de este archivo que no estén en HEAD. El stash de respaldo, si existe, se conservará.'
+            : 'Se restaurará la versión del último commit. Se perderán sus cambios preparados y pendientes.'}`,
         action: file.untracked ? 'Eliminar archivo' : 'Descartar cambios',
         confirm: true,
       });

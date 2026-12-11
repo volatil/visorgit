@@ -71,17 +71,28 @@ function absoluteFilePath(worktreePath, relativePath) {
   return `${worktreePath.replace(/\/+$/, '')}/${relativePath}`;
 }
 
-async function openInCode(path) {
+async function openInCode(path, conflictingFiles = []) {
   if (!isWindows) {
-    await stat(path);
+    const info = await stat(path);
     await run('code', [path], gitOptions);
+    if (info.isDirectory()) {
+      for (const file of conflictingFiles) {
+        await run('code', ['--reuse-window', absoluteFilePath(path, file)], gitOptions);
+      }
+    }
     return;
   }
 
   const type = await runInWsl(['stat', '-L', '--format=%F', '--', path]);
-  const option = type.toString('utf8').trim() === 'directory' ? '--folder-uri' : '--file-uri';
+  const isDirectory = type.toString('utf8').trim() === 'directory';
+  const option = isDirectory ? '--folder-uri' : '--file-uri';
   const encoded = path.split('/').map(encodeURIComponent).join('/');
-  await runInWsl(['code', option, `vscode-remote://wsl+${distribution}${encoded}`]);
+  await runInWsl(['code', '--reuse-window', option, `vscode-remote://wsl+${distribution}${encoded}`]);
+  if (isDirectory) {
+    for (const file of conflictingFiles) {
+      await runInWsl(['code', '--reuse-window', absoluteFilePath(path, file)]);
+    }
+  }
 }
 
 async function desktopPath(path) {
@@ -311,8 +322,10 @@ async function fetchAndPullWorktree(repo, { confirmStash, onConflicts } = {}) {
   if (fetched.branch !== repo.branch || fetched.head !== repo.head) {
     return { error: 'Fetch completado. La rama o sus commits cambiaron. Vuelve a intentar el pull.' };
   }
-  if (fetched.files.some(({ conflict }) => conflict)) {
-    return { error: 'Resuelve los conflictos existentes antes de hacer pull.' };
+  const existingConflicts = fetched.files.filter(({ conflict }) => conflict).map(({ path }) => path);
+  if (existingConflicts.length) {
+    const openError = await onConflicts?.({ repo: fetched, files: existingConflicts });
+    return { error: `Resuelve los conflictos existentes antes de hacer pull.${openError ? ` ${openError}` : ''}` };
   }
 
   const pulled = await pullWorktree(fetched);
@@ -484,7 +497,7 @@ function isSafeRepoRelativePath(path) {
 }
 
 function canDiscard(worktree, file) {
-  if (!file || !isSafeRepoRelativePath(file.path) || file.unsupportedPath || file.conflict || file.submodule || file.originalPath) {
+  if (!file || !isSafeRepoRelativePath(file.path) || file.unsupportedPath || file.submodule || file.originalPath) {
     return false;
   }
   if (isWindows && (worktree.nativePath
@@ -563,14 +576,17 @@ async function discardChanges(worktree, file) {
   try {
     const tree = await git(worktree, ['ls-tree', '-z', head, '--', name]);
     const [entry, terminator, ...extra] = tree.toString('utf8').split('\0');
-    if (!/^(100(644|755)|120000) blob /.test(entry) || entry.slice(entry.indexOf('\t') + 1) !== name ||
-        terminator !== '' || extra.length) {
+    if (entry && (!/^(100(644|755)|120000) blob /.test(entry) || entry.slice(entry.indexOf('\t') + 1) !== name ||
+        terminator !== '' || extra.length)) {
+      return { error: 'El último commit debe contener esta ruta como archivo.' };
+    }
+    if (!entry && (!file.conflict || tree.length)) {
       return { error: 'El último commit debe contener esta ruta como archivo.' };
     }
 
     const index = await git(worktree, ['ls-files', '--stage', '-z', '--', name]);
     const paths = index.toString('utf8').split('\0').filter(Boolean).map((line) => line.slice(line.indexOf('\t') + 1));
-    if (paths.some((entryPath) => entryPath !== name)) {
+    if (!paths.length || paths.some((entryPath) => entryPath !== name)) {
       return { error: 'La ruta contiene otros archivos en el índice.' };
     }
 
@@ -598,7 +614,11 @@ async function discardChanges(worktree, file) {
       return occupied;
     }
 
-    await git(worktree, ['restore', `--source=${head}`, '--staged', '--worktree', '--no-recurse-submodules', '--', name]);
+    if (entry) {
+      await git(worktree, ['restore', `--source=${head}`, '--staged', '--worktree', '--no-recurse-submodules', '--', name]);
+    } else {
+      await git(worktree, ['rm', '--force', '--', name]);
+    }
     return {};
   } catch (error) {
     if (error.killed) return { error: 'Git tardó demasiado al intentar restaurar el archivo.' };
@@ -607,20 +627,27 @@ async function discardChanges(worktree, file) {
 }
 
 function canCommitFile(file) {
-  return Boolean(file && !file.conflict && !file.submodule && !file.unsupportedPath && !file.path.endsWith('/'));
+  return Boolean(file && !file.submodule && !file.unsupportedPath && !file.path.endsWith('/'));
 }
 
-async function commitFiles(worktree, fileIds, message) {
+async function commitFiles(worktree, fileIds, message, confirmedConflictIds = []) {
   const { path } = worktree;
   const current = await readWorktree(worktree);
   if (current.error) return { error: current.error };
   if (!current.branch || current.branch !== worktree.branch || current.head !== worktree.head) {
     return { error: 'La rama o el último commit cambió. Actualiza la lista y vuelve a intentarlo.' };
   }
-  if (current.files.some(({ conflict }) => conflict)) return { error: 'Resuelve los conflictos antes de crear el commit.' };
   const selectedIds = new Set(fileIds);
   const selected = fileIds.map((id) => current.files.find((file) => file.id === id));
   if (!selected.every(canCommitFile)) return { error: 'Uno de los archivos seleccionados ya no se puede incluir.' };
+  const conflicts = current.files.filter(({ conflict }) => conflict);
+  if (conflicts.some(({ id }) => !selectedIds.has(id))) {
+    return { error: 'Incluye todos los archivos en conflicto o resuélvelos antes de crear el commit.' };
+  }
+  const confirmed = new Set(confirmedConflictIds);
+  if (conflicts.some(({ id }) => !confirmed.has(id))) {
+    return { error: 'Confirma que quieres incluir los archivos en conflicto en el commit.' };
+  }
 
   const paths = new Set(selected.map((file) => file.path));
   const renamedSources = new Set();
@@ -651,6 +678,8 @@ async function commitFiles(worktree, fileIds, message) {
       }
     }
 
+    const resolvedConflicts = selected.filter(({ conflict }) => conflict).map(({ path: name }) => name);
+    if (resolvedConflicts.length) await git(current, ['add', '--', ...resolvedConflicts]);
     const newPaths = selected.filter(({ untracked }) => untracked).map((file) => file.path);
     if (newPaths.length) await git(current, ['add', '--intent-to-add', '--', ...newPaths]);
     await git(current, ['commit', '--only', '-m', message, '--', ...commitPaths]);

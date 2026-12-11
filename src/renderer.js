@@ -576,14 +576,17 @@ function renderFile(file, worktreePath, worktreeLabel = '', showWorktreeContext 
 
   select.append(path, statusIcon);
   row.append(select);
-  if (!file.conflict && !file.submodule && !file.unsupportedPath && !file.path.endsWith('/')) {
+  if (!file.submodule && !file.unsupportedPath && !file.path.endsWith('/')) {
     const checkbox = document.createElement('input');
     checkbox.type = 'checkbox';
     checkbox.className = 'commit-file';
     checkbox.dataset.path = worktreePath;
     checkbox.dataset.id = file.id;
     checkbox.checked = checkedFiles.has(fileSelectionKey(worktreePath, file.id));
-    checkbox.setAttribute('aria-label', `Incluir ${file.path} en el commit`);
+    checkbox.setAttribute('aria-label', file.conflict
+      ? `Marcar ${file.path} como resuelto e incluirlo en el commit`
+      : `Incluir ${file.path} en el commit`);
+    if (file.conflict) checkbox.title = 'El commit usará el contenido actual para resolver este archivo.';
     row.prepend(checkbox);
   }
   return row;
@@ -705,11 +708,12 @@ function showButtonFeedback(button, state, message) {
 
 function operationResult(result, success) {
   if (result.error) return { state: 'error', message: result.error };
+  if (result.cancelled) return { state: 'success', message: result.message ?? 'Operación cancelada.', cancelled: true };
   if (result.skipped) return { state: 'error', message: 'Espera a que termine la operación en curso.' };
   const failed = result.results.some(({ error }) => error);
   const lines = result.results.map((entry) => {
     const status = entry.error || (entry.cancelled
-      ? 'Fetch completado. Pull cancelado y cambios locales conservados.'
+      ? entry.cancelledMessage ?? 'Fetch completado. Pull cancelado y cambios locales conservados.'
       : entry.warning || success(entry));
     return result.results.length > 1 ? `${entry.path}\n${status}` : status;
   });
@@ -793,7 +797,7 @@ async function runGitOperation(button, { working, failure, success, run, clearMe
   let feedback;
   try {
     feedback = operationResult(await run(), success);
-    if (feedback.state === 'success' && clearMessage) commitMessage.value = '';
+    if (feedback.state === 'success' && clearMessage && !feedback.cancelled) commitMessage.value = '';
   } catch {
     feedback = { state: 'error', message: failure };
   } finally {
