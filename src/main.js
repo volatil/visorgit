@@ -2,7 +2,7 @@ const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net, 
 const { stat } = require('node:fs/promises');
 const { join, posix } = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { openWorktree, readDiff, canDiscard, discardChanges, commitFiles, fetchBranch, pushBranch, revertPendingCommit, absoluteFilePath, openInCode, windowsPath } = require('./worktree');
+const { openWorktree, readDiff, canDiscard, discardChanges, commitFiles, fetchBranch, pushBranch, revertPendingCommit, absoluteFilePath, openInCode, desktopPath } = require('./worktree');
 const {
   addSavedWorktree,
   findSavedWorktreeGroup,
@@ -355,8 +355,8 @@ app.whenReady().then(async () => {
     return showAppDialog({ title: 'No se pudo completar la acción', message, action: 'Aceptar' });
   }
 
-  async function showInExplorer(path) {
-    const directory = await windowsPath(posix.dirname(path));
+  async function openContainingFolder(path) {
+    const directory = await desktopPath(posix.dirname(path));
     if (!(await stat(directory)).isDirectory()) throw new Error('La ruta no es una carpeta.');
     const error = await shell.openPath(directory);
     if (error) throw new Error(error);
@@ -436,9 +436,11 @@ app.whenReady().then(async () => {
       fileAction('copy-absolute', 'Copiar ruta de archivo', () => clipboard.writeText(absolute), 'No se pudo copiar la ruta al portapapeles.'),
       fileAction('copy-relative', 'Copiar ruta relativa de archivo', () => clipboard.writeText(file.path), 'No se pudo copiar la ruta al portapapeles.'),
       fileAction('open-code', 'Abrir en Visual Studio Code', () => openInCode(absolute),
-        'No se pudo abrir el archivo en Visual Studio Code. Comprueba que exista y que el comando code esté disponible en Ubuntu WSL.',
+        process.platform === 'win32'
+          ? 'No se pudo abrir el archivo en Visual Studio Code. Comprueba que exista y que el comando code esté disponible en Ubuntu WSL.'
+          : 'No se pudo abrir el archivo en Visual Studio Code. Comprueba que exista y que el comando code esté disponible en el PATH.',
         supported && existsInStatus),
-      fileAction('show-explorer', 'Mostrar en el Explorador', () => showInExplorer(absolute), 'No se pudo abrir la carpeta del archivo en el Explorador.'),
+      fileAction('show-explorer', 'Abrir carpeta del archivo', () => openContainingFolder(absolute), 'No se pudo abrir la carpeta del archivo.'),
     ];
     return { worktree, file, session, actions };
   }

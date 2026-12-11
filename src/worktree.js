@@ -1,26 +1,28 @@
 const { execFile } = require('node:child_process');
 const { createHash } = require('node:crypto');
-const { lstat, unlink } = require('node:fs/promises');
+const { lstat, stat, unlink } = require('node:fs/promises');
 const { join, posix, win32 } = require('node:path');
 const { promisify } = require('node:util');
 const { parseStatus } = require('./git-status');
 const { parseDiff } = require('./git-diff');
 
 const run = promisify(execFile);
+const isWindows = process.platform === 'win32';
 const distribution = 'Ubuntu';
 const windows = process.env.SystemRoot || process.env.windir || 'C:\\Windows';
-const wslLaunchers = ['System32', 'Sysnative'].map((directory) => join(windows, directory, 'wsl.exe'));
-if (process.env.LOCALAPPDATA) {
+const wslLaunchers = isWindows ? ['System32', 'Sysnative'].map((directory) => join(windows, directory, 'wsl.exe')) : [];
+if (isWindows && process.env.LOCALAPPDATA) {
   wslLaunchers.push(join(process.env.LOCALAPPDATA, 'Microsoft', 'WindowsApps', 'wsl.exe'));
 }
-const nativeGitLaunchers = [...new Set([
+const nativeGitLaunchers = isWindows ? [...new Set([
   ...[process.env.ProgramFiles, process.env['ProgramFiles(x86)']].filter(Boolean).map((directory) => win32.join(directory, 'Git', 'cmd')),
   ...(process.env.PATH ?? '').split(';').map((directory) => directory.replace(/^"|"$/g, '')),
-].filter((directory) => /^[a-z]:[\\/]/i.test(directory)).map((directory) => win32.join(directory, 'git.exe')))];
+].filter((directory) => /^[a-z]:[\\/]/i.test(directory)).map((directory) => win32.join(directory, 'git.exe')))] : [];
 const gitOptions = { encoding: 'buffer', windowsHide: true, timeout: 30_000, maxBuffer: 32 * 1024 * 1024 };
 
 function normalizeWorktreePath(value) {
   if (typeof value !== 'string' || value.includes('\0')) return undefined;
+  if (!isWindows) return posix.isAbsolute(value) ? value.replace(/\/+$/, '') || '/' : undefined;
 
   let path = value.trim().replace(/\\/g, '/');
   const unc = /^\/{2,}(wsl\.localhost|wsl\$)\/([^/]+)(?:\/(.*))?$/i.exec(path);
@@ -70,13 +72,20 @@ function absoluteFilePath(worktreePath, relativePath) {
 }
 
 async function openInCode(path) {
+  if (!isWindows) {
+    await stat(path);
+    await run('code', [path], gitOptions);
+    return;
+  }
+
   const type = await runInWsl(['stat', '-L', '--format=%F', '--', path]);
   const option = type.toString('utf8').trim() === 'directory' ? '--folder-uri' : '--file-uri';
   const encoded = path.split('/').map(encodeURIComponent).join('/');
   await runInWsl(['code', option, `vscode-remote://wsl+${distribution}${encoded}`]);
 }
 
-async function windowsPath(path) {
+async function desktopPath(path) {
+  if (!isWindows) return path;
   const native = mountedWindowsPath(path);
   if (native) return native;
   const stdout = await runInWsl(['wslpath', '-w', path]);
@@ -180,8 +189,13 @@ async function fetchBranch(repo) {
 const rootArgs = ['rev-parse', '--is-inside-work-tree', '--show-prefix'];
 
 async function openWorktree(inputPath) {
-  const windowsInput = normalizeWindowsDrivePath(inputPath);
   let path = normalizeWorktreePath(inputPath);
+  if (!isWindows) {
+    if (!path) return { error: 'Selecciona una carpeta con una ruta absoluta de Linux.' };
+    return readWorktree({ path, nativePath: path, gitExe: 'git' });
+  }
+
+  const windowsInput = normalizeWindowsDrivePath(inputPath);
   if (!path && !windowsInput) {
     return { error: 'Ingresa una ruta POSIX de Ubuntu WSL, una ruta de red de Ubuntu o una ruta absoluta de Windows.' };
   }
@@ -218,7 +232,10 @@ async function readWorktree(repo, verifiedLocation) {
     location = verifiedLocation ?? await git(repo, rootArgs);
   } catch (error) {
     if (error.killed) return { error: 'Git tardó demasiado en responder.', normalizedPath: path };
-    if (error.code === 'ENOENT' && !nativePath) return { error: 'El visor no pudo iniciar wsl.exe.', normalizedPath: path };
+    if (error.code === 'ENOENT') {
+      if (!isWindows) return { error: 'No se encontró Git. Instálalo y comprueba que git esté en el PATH.', normalizedPath: path };
+      if (!nativePath) return { error: 'El visor no pudo iniciar wsl.exe.', normalizedPath: path };
+    }
     return { error: 'No se pudo acceder a la ruta con Git.', normalizedPath: path };
   }
 
@@ -272,24 +289,28 @@ async function readDiff(repo, file, view, fingerprintOnly) {
 
 function isSafeRepoRelativePath(path) {
   return typeof path === 'string' && path.length > 0 && !path.includes('\0') && !path.startsWith('/') &&
-    !/^[a-z]:/i.test(path) && !path.split('/').some((part) => !part || part === '.' || part === '..');
+    !path.split('/').some((part) => !part || part === '.' || part === '..');
 }
 
 function canDiscard(worktree, file) {
-  const unsafeWindowsPath = worktree.nativePath &&
-    (file?.path?.includes('\\') || file?.path?.split('/').some((part) => part.includes(':')));
-  if (!file || !isSafeRepoRelativePath(file.path) || file.unsupportedPath || file.conflict ||
-      file.submodule || file.originalPath || file.path.endsWith('/') || unsafeWindowsPath) {
+  if (!file || !isSafeRepoRelativePath(file.path) || file.unsupportedPath || file.conflict || file.submodule || file.originalPath) {
     return false;
   }
+  if (isWindows && (worktree.nativePath
+    ? file.path.includes('\\') || file.path.includes(':')
+    : /^[a-z]:/i.test(file.path))) return false;
   if (file.untracked) return true;
   return Boolean(worktree.head && file.indexStatus !== 'A' && file.worktreeStatus !== 'A' &&
     (file.indexStatus || file.worktreeStatus));
 }
 
+function nativeFilePath(repo, relativePath) {
+  return isWindows ? win32.join(repo.nativePath, relativePath) : absoluteFilePath(repo.nativePath, relativePath);
+}
+
 async function nativeFileInfo(repo, relativePath) {
   try {
-    return await lstat(win32.join(repo.nativePath, relativePath));
+    return await lstat(nativeFilePath(repo, relativePath));
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
     return null;
@@ -317,7 +338,7 @@ async function discardUntrackedFile(worktree, name) {
       if (info.isDirectory() && !info.isSymbolicLink()) {
         return { error: 'El visor solo puede eliminar archivos sin seguimiento, no carpetas.' };
       }
-      await unlink(win32.join(worktree.nativePath, name));
+      await unlink(nativeFilePath(worktree, name));
       return {};
     }
 
@@ -546,7 +567,7 @@ module.exports = {
   revertPendingCommit,
   absoluteFilePath,
   openInCode,
-  windowsPath,
+  desktopPath,
   normalizeWorktreePath,
   normalizeWindowsDrivePath,
 };

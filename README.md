@@ -1,21 +1,23 @@
 # visorgit
 
-Visor Git para Windows. Abre árboles de trabajo de Windows y Ubuntu WSL y muestra su rama y los archivos con cambios preparados, pendientes o sin seguimiento.
+Visor Git para Windows y Linux. Abre árboles de trabajo locales y muestra su rama y los archivos con cambios preparados, pendientes o sin seguimiento. En Windows también puede abrir repositorios de Ubuntu WSL.
 
-## Ejecutar en Windows
+## Ejecutar
 
-Se necesita Node.js 22.12 o superior y npm. Para repositorios en unidades de Windows, instala Git para Windows. Para repositorios de WSL, se necesita una distribución llamada `Ubuntu` con Git instalado. Ejecuta estos comandos en PowerShell desde este repositorio.
+Instala Node.js 22.12 o superior, npm y Git. En Linux, Git debe estar disponible en el PATH y necesitas una sesión gráfica con las bibliotecas de escritorio de Electron. En Windows, instala Git para Windows. Si usas repositorios de WSL, instala Git en una distribución llamada `Ubuntu`.
 
-```powershell
+Desde la carpeta del proyecto, ejecuta los mismos comandos en la terminal de cada sistema. Instala las dependencias en el sistema donde vas a ejecutar la aplicación.
+
+```sh
 npm ci
 npm start
 ```
 
-Pulsa **Agregar repositorio** y selecciona la carpeta raíz del worktree. Puedes navegar por las carpetas de Windows o escribir una ruta de Ubuntu en la barra de direcciones del selector, como `\\wsl.localhost\Ubuntu\home\paulo\proyecto`. Visor Git intenta usar Git para Windows en las unidades de Windows y recurre a Git de Ubuntu cuando la instalación nativa no está disponible o no reconoce el worktree. Si un archivo tiene cambios tanto preparados como pendientes, la misma fila muestra ambos estados.
+Pulsa **Agregar repositorio** y selecciona la carpeta raíz del worktree. En Linux, selecciona una ruta local, como `/home/paulo/proyecto`. En Windows, puedes seleccionar una carpeta local o escribir una ruta de Ubuntu en la barra de direcciones del selector, como `\\wsl.localhost\Ubuntu\home\paulo\proyecto`. En las unidades de Windows, Visor Git intenta usar Git para Windows y recurre a Git de Ubuntu si la instalación nativa no está disponible o no reconoce el worktree. Si un archivo tiene cambios tanto preparados como pendientes, la misma fila muestra ambos estados.
 
 Los worktrees se guardan automáticamente al abrirlos. En **Repositorios guardados** aparecen agrupados por el nombre de su carpeta final. Al seleccionar una ruta se cargan sus cambios. Al seleccionar un grupo, como **tag_navidad · 3 worktrees**, se cargan los cambios de todos sus worktrees. La flecha junto al selector abre el menú con **Agregar repositorio**, **Renombrar repositorio** y **Remover repositorio**. Remover un repositorio quita su entrada de la lista.
 
-El menú de la flecha permite copiar la ruta absoluta de WSL o la ruta relativa del archivo cuyo diff está abierto, abrirlo en Visual Studio Code y mostrar su carpeta en el Explorador. Las mismas acciones están disponibles con clic derecho sobre el archivo. Para abrirlo en VS Code, el comando `code` debe estar disponible en Ubuntu WSL.
+El menú de la flecha permite copiar la ruta absoluta o relativa del archivo cuyo diff está abierto, abrirlo en Visual Studio Code y abrir su carpeta en el gestor de archivos. Las mismas acciones están disponibles con clic derecho sobre el archivo. En Linux, la ruta absoluta es local y VS Code requiere el comando `code` en el PATH. En Windows se conserva la ruta absoluta en formato WSL y VS Code requiere el comando `code` en Ubuntu WSL.
 
 Para restaurar un archivo modificado a la versión del último commit, haz clic derecho en su fila, elige **Descartar cambios** y confirma. La acción elimina los cambios preparados y pendientes de ese archivo.
 
@@ -25,7 +27,7 @@ Marca los archivos que quieras incluir, escribe un mensaje y pulsa **Commit**. P
 
 ## Pruebas
 
-```powershell
+```sh
 npm test
 ```
 

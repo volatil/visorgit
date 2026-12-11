@@ -5,7 +5,7 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { promisify } = require('node:util');
 const { test } = require('node:test');
-const { openWorktree, commitFiles, pushBranch, revertPendingCommit } = require('../src/worktree');
+const { openWorktree, commitFiles, fetchBranch, pushBranch, revertPendingCommit } = require('../src/worktree');
 
 const exec = promisify(execFile);
 
@@ -146,6 +146,29 @@ test('quita el aviso al hacer push y rechaza después una reversión obsoleta', 
   const revert = await revertPendingCommit(pending, selection);
   assert.match(revert.error, /cambió/i);
   assert.equal(await git(repo.local, ['rev-parse', 'HEAD']), headAfterPush);
+});
+
+test('fetch detecta commits remotos nuevos y bloquea el push de una rama atrasada', async (t) => {
+  const repo = await fixture(t);
+  if (!repo) return;
+  const pending = await commitTarget(repo.local, 'Commit local', 'local\n');
+  const remote = join(repo.root, 'remoto.git');
+  const other = join(repo.root, 'segundo-clon');
+  await git(repo.root, ['clone', '--branch', 'main', remote, other]);
+  await writeFile(join(other, 'otro.txt'), 'remoto\n');
+  await git(other, ['add', '--', 'otro.txt']);
+  await git(other, ['-c', 'user.name=Visor Git', '-c', 'user.email=visor@example.test',
+    '-c', 'commit.gpgsign=false', 'commit', '-m', 'Commit remoto']);
+  await git(other, ['push', 'origin', 'main']);
+
+  const fetched = await fetchBranch(pending);
+  assert.equal(fetched.error, undefined);
+  assert.equal(fetched.push.behind, 1);
+  assert.equal(fetched.push.ahead, 1);
+  const result = await pushBranch(pending);
+  assert.match(result.error, /Push detenido.*1 commit remoto pendiente/);
+  assert.equal(await git(remote, ['rev-parse', 'main']), await git(other, ['rev-parse', 'HEAD']));
+  assert.equal(await git(repo.local, ['rev-parse', 'HEAD']), pending.head);
 });
 
 test('revierte el primer commit de una rama publicada como pendiente y conserva sus archivos preparados', async (t) => {
