@@ -115,6 +115,10 @@
         <select id="saved-repos" class="saved-repositories-native" aria-label="Repositorios guardados" aria-hidden="true" tabindex="-1" disabled>
           <option value="">Todavía no hay repositorios guardados</option>
         </select>
+        <span id="branch" class="branch" aria-label="Rama actual" hidden>
+          <span id="branch-label">Rama</span>
+          <bdi id="branch-name"></bdi>
+        </span>
         <details id="repository-actions">
           <summary aria-label="Acciones de repositorio y archivo" aria-controls="repository-menu"></summary>
           <ul id="repository-menu" class="repository-menu">
@@ -140,7 +144,6 @@
           <input id="select-all-files" type="checkbox" aria-label="Seleccionar o deseleccionar todos los archivos disponibles para el commit" aria-controls="files" hidden disabled>
           <h2 id="changes-title"><label id="file-selection-label" for="select-all-files">Archivos con cambios</label></h2>
         </div>
-        <p id="branch" class="branch" hidden>Rama <bdi id="branch-name"></bdi></p>
       </header>
       <p id="message" class="message" role="status">Selecciona o agrega un repositorio para ver sus cambios.</p>
       <p id="error" class="message error" role="alert" hidden></p>

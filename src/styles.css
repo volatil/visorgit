@@ -312,8 +312,21 @@ body.resizing-panels, body.resizing-panels * { cursor: col-resize !important; us
 .changes-heading label { margin: 0; color: inherit; font: inherit; }
 
 .branch, .message { color: var(--muted); font-size: 13px; }
-.branch { margin: 7px 0 0; overflow-wrap: anywhere; }
-.branch bdi { margin-left: 4px; color: var(--text); font: 12px var(--mono); }
+.branch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 42%;
+  margin: 0;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  white-space: nowrap;
+}
+.branch[hidden] { display: none; }
+.branch bdi { display: block; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text); font: 12px var(--mono); white-space: nowrap; }
 .message { margin: 0; padding: 18px 20px; }
 .error { color: var(--error); }
 

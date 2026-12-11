@@ -1,4 +1,5 @@
 const branch = document.querySelector('#branch');
+const branchLabel = document.querySelector('#branch-label');
 const branchName = document.querySelector('#branch-name');
 const changesGroup = document.querySelector('#changes-group');
 const selectAllFiles = document.querySelector('#select-all-files');
@@ -427,6 +428,7 @@ function resetWorktreeView() {
   rangeAnchor = undefined;
   showWorktreeError();
   branch.hidden = true;
+  branch.title = '';
   files.replaceChildren();
   pendingCommits.replaceChildren();
   pendingCommits.hidden = true;
@@ -949,8 +951,7 @@ function renderWorktree(result) {
   activeView = { type: 'worktree', members: [result] };
   syncHistoryView();
   renderPendingCommits();
-  branchName.textContent = worktreeBranch(result);
-  branch.hidden = false;
+  renderBranchIndicator([result]);
   message.hidden = result.files.length > 0;
   message.textContent = 'El árbol de trabajo está limpio.';
 
@@ -986,6 +987,27 @@ function worktreeBranch(result) {
   return [name, pending, incoming].filter(Boolean).join(' · ');
 }
 
+function renderBranchIndicator(members, grouped = false) {
+  const available = members.filter(({ error }) => !error).map((member) => ({
+    member,
+    name: member.branch ?? (member.head ? `HEAD separado · ${member.head.slice(0, 7)}` : 'Sin commits'),
+  }));
+  if (!available.length) {
+    branch.hidden = true;
+    branch.title = '';
+    return;
+  }
+
+  const names = [...new Set(available.map(({ name }) => name))];
+  branchLabel.textContent = names.length > 1 ? 'Ramas' : 'Rama';
+  branchName.textContent = grouped ? names.join(' · ') : worktreeBranch(available[0].member);
+  branch.title = grouped
+    ? available.map(({ member, name }) => `${member.name || member.path}\n${worktreeBranch(member)}`).join('\n\n')
+    : `Rama ${worktreeBranch(available[0].member)}`;
+  branch.setAttribute('aria-label', `${names.length > 1 ? 'Ramas' : 'Rama actual'}: ${names.join(', ')}`);
+  branch.hidden = false;
+}
+
 function pushDescription(push) {
   if (push?.publish) return 'Publicar rama';
   if (push?.ahead === 1) return '1 commit pendiente';
@@ -997,7 +1019,7 @@ function renderWorktreeGroup(groupName, members) {
   activeView = { type: 'group', groupName, members };
   syncHistoryView();
   renderPendingCommits();
-  branch.hidden = true;
+  renderBranchIndicator(members, true);
   message.hidden = true;
 
   const rows = document.createDocumentFragment();
