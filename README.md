@@ -67,7 +67,7 @@ Type=Application
 Name=Visor Git
 Exec=bash -ic "npm start"
 Path=$HOME/proyectos/visorgit
-Terminal=true
+Terminal=false
 Icon=$HOME/proyectos/visorgit/src/assets/icon.png
 EOF
 ```
@@ -82,7 +82,7 @@ Puedes anclarlo a la **barra de tareas de Windows** con un acceso directo que ej
 2. En **Ubicación del elemento**, pega esto. Si guardaste el proyecto en otra carpeta, ajusta la ruta que sigue a `--cd`.
 
    ```plaintext
-   %SystemRoot%\System32\cmd.exe /k wsl.exe --cd /mnt/c/Users/paulo/Proyectos/visorgit/ bash -ic "npm start"
+   %SystemRoot%\System32\cmd.exe /c wsl.exe --cd /mnt/c/Users/paulo/Proyectos/visorgit/ bash -ic "npm start"
    ```
 
 3. Ponle **Visor Git** como nombre.
