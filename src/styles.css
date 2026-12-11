@@ -548,6 +548,52 @@ button.revert-pending:enabled:hover { border-color: #70404a; background: #48252c
 .history-file-panel, .history-diff { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .history-file-panel { border-right: 1px solid var(--border); background: var(--surface); }
 .history-meta { margin: 5px 0 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.history-commit-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 9px; }
+.history-avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--raised);
+  color: var(--text);
+  font-size: 10px;
+  font-weight: 600;
+}
+.history-avatar img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.history-sha-field { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
+.history-sha-field code { min-width: 0; overflow-wrap: anywhere; }
+#history-copy-sha {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+}
+#history-copy-sha:hover { background: var(--raised); color: var(--text); }
+.history-copy-icon {
+  position: relative;
+  width: 9px;
+  height: 11px;
+  margin: 3px 0 0 3px;
+  border: 1px solid currentColor;
+  border-radius: 2px;
+}
+.history-copy-icon::before {
+  position: absolute;
+  inset: -4px 2px 2px -4px;
+  border: solid currentColor;
+  border-width: 1px 0 0 1px;
+  border-radius: 2px;
+  content: '';
+}
 .history-file-panel > .history-meta, .history-diff > h3 {
   margin: 0;
   padding: 10px 12px;

@@ -8,7 +8,12 @@ const historyCommits = document.querySelector('#history-commits');
 const moreHistory = document.querySelector('#more-history');
 const historyDetail = document.querySelector('#history-detail');
 const historySubject = document.querySelector('#history-subject');
-const historyMeta = document.querySelector('#history-meta');
+const historyAuthor = document.querySelector('#history-author');
+const historyTime = document.querySelector('#history-time');
+const historySha = document.querySelector('#history-sha');
+const historyCopySha = document.querySelector('#history-copy-sha');
+const historyCopyStatus = document.querySelector('#history-copy-status');
+const historyAvatar = document.querySelector('#history-avatar');
 const historyFiles = document.querySelector('#history-files');
 const historyFileCount = document.querySelector('#history-file-count');
 const historyFileName = document.querySelector('#history-file-name');
@@ -16,11 +21,17 @@ const historyDiffStatus = document.querySelector('#history-diff-status');
 const historyDiffContent = document.querySelector('#history-diff-content');
 const historyDiffLines = document.querySelector('#history-diff-lines');
 const historyDate = new Intl.DateTimeFormat('es', { dateStyle: 'medium' });
+const historyDateTime = new Intl.DateTimeFormat('es', {
+  dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23',
+});
 let historySource;
 let historyOffset = 0;
 let historyRevision = 0;
 let commitRevision = 0;
 let historyFileRevision = 0;
+let headerCommit;
+let avatarUrl;
+let copyTimer;
 
 function setRepositoryTab(tab) {
   const showingHistory = tab === historyTab;
@@ -65,6 +76,8 @@ function syncHistoryView() {
   historyCommits.replaceChildren();
   moreHistory.hidden = true;
   historyDetail.hidden = true;
+  headerCommit = undefined;
+  clearHistoryAvatar();
   if (!selected) {
     historyStatus.textContent = 'Abre un repositorio para ver su historial.';
     historyStatus.hidden = false;
@@ -133,13 +146,65 @@ function commitMetadata({ hash, author, date }) {
   return [author, formattedDate, hash.slice(0, 8)].filter(Boolean).join(' · ');
 }
 
+function clearHistoryAvatar() {
+  historyAvatar.replaceChildren();
+  if (avatarUrl) URL.revokeObjectURL(avatarUrl);
+  avatarUrl = undefined;
+}
+
+function renderCommitHeader(repo, commit) {
+  headerCommit = { repo, hash: commit.hash };
+  historySubject.textContent = commit.subject || '(Sin mensaje)';
+  historyAuthor.textContent = commit.author || 'Autor desconocido';
+  const date = new Date(commit.date);
+  const hasDate = Number.isFinite(date.getTime());
+  historyTime.dateTime = hasDate ? commit.date : '';
+  historyTime.textContent = hasDate ? historyDateTime.format(date) : '';
+  historyTime.hidden = !hasDate;
+  historySha.textContent = commit.hash;
+  clearTimeout(copyTimer);
+  historyCopyStatus.textContent = '';
+  clearHistoryAvatar();
+  historyAvatar.textContent = (commit.author?.trim().split(/\s+/).slice(0, 2)
+    .map((word) => Array.from(word)[0]).join('') || '?').toLocaleUpperCase('es');
+  void renderHistoryAvatar(headerCommit);
+}
+
+async function renderHistoryAvatar(selection) {
+  const avatar = await window.visorgit.readCommitAvatar(selection.repo, selection.hash).catch(() => null);
+  if (!avatar || headerCommit !== selection) return;
+  const initials = historyAvatar.textContent;
+  const url = URL.createObjectURL(new Blob([new Uint8Array(avatar.bytes)], { type: avatar.type }));
+  avatarUrl = url;
+  const photo = document.createElement('img');
+  photo.alt = '';
+  photo.addEventListener('load', () => {
+    if (headerCommit === selection && avatarUrl === url) historyAvatar.replaceChildren(photo);
+  }, { once: true });
+  photo.addEventListener('error', () => {
+    if (headerCommit !== selection || avatarUrl !== url) return;
+    clearHistoryAvatar();
+    historyAvatar.textContent = initials;
+  }, { once: true });
+  photo.src = url;
+}
+
+historyCopySha.addEventListener('click', async () => {
+  const selection = headerCommit;
+  if (!selection) return;
+  const result = await window.visorgit.copyCommitSha(selection.repo, selection.hash)
+    .catch(() => ({ error: 'No se pudo copiar el SHA.' }));
+  if (headerCommit !== selection) return;
+  clearTimeout(copyTimer);
+  historyCopyStatus.textContent = result.error || 'SHA copiado';
+  copyTimer = setTimeout(() => { historyCopyStatus.textContent = ''; }, 2500);
+});
+
 async function openHistoryCommit(repo, commit) {
   const revision = ++commitRevision;
   historyFileRevision += 1;
   historyDetail.hidden = false;
-  historySubject.textContent = commit.subject || '(Sin mensaje)';
-  historyMeta.textContent = commitMetadata(commit);
-  historyMeta.title = commit.hash;
+  renderCommitHeader(repo, commit);
   historyFiles.replaceChildren();
   historyFileCount.textContent = 'Cargando archivos…';
   historyFileName.textContent = '';

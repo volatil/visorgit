@@ -3,6 +3,7 @@ const { mkdirSync, writeFileSync } = require('node:fs');
 const { readFile, stat } = require('node:fs/promises');
 const { join, posix } = require('node:path');
 const { pathToFileURL } = require('node:url');
+const { createAvatarLoader } = require('./github-avatar');
 const { openWorktree, readDiff, readHistory, readCommitHistory, readHistoryCommitInfo, canDiscard, discardChanges, commitFiles, commitLines, fetchBranch, fetchAndPullWorktree, pushBranch, revertPendingCommit, revertHistoryCommit, absoluteFilePath, openInCode, desktopPath } = require('./worktree');
 const {
   addSavedWorktree,
@@ -506,6 +507,32 @@ app.whenReady().then(async () => {
     }
   }
 
+  const loadAvatar = createAvatarLoader((url, options) => net.fetch(url, options));
+
+  async function copyHistorySha(path, hash, session) {
+    const worktree = activeWorktrees.get(path);
+    const commit = worktree && await readHistoryCommitInfo(worktree, hash);
+    if (!commit || commit.error || session !== latestOpen || window.isDestroyed()) {
+      return { error: 'No se pudo copiar el SHA del commit seleccionado.' };
+    }
+    clipboard.writeText(commit.hash);
+    return {};
+  }
+
+  ipcMain.handle('history:copy-sha', (event, path, hash) => {
+    if (!isAppWindow(event)) return { error: 'No se pudo copiar el SHA.' };
+    return copyHistorySha(path, hash, latestOpen);
+  });
+
+  ipcMain.handle('history:avatar', async (event, path, hash) => {
+    const worktree = isAppWindow(event) && activeWorktrees.get(path);
+    if (!worktree) return null;
+    const session = latestOpen;
+    const commit = await readHistoryCommitInfo(worktree, hash);
+    if (session !== latestOpen || !commit.url) return null;
+    return loadAvatar(commit.url);
+  });
+
   ipcMain.handle('history:commit-menu', async (event, path, hash) => {
     const worktree = isAppWindow(event) && activeWorktrees.get(path);
     if (!worktree) return;
@@ -529,7 +556,10 @@ app.whenReady().then(async () => {
       },
       { type: 'separator' },
       { label: 'Copiar mensaje commit', click: withCurrentView(() => clipboard.writeText(commit.message)) },
-      { label: 'Copiar SHA', click: withCurrentView(() => clipboard.writeText(commit.hash)) },
+      { label: 'Copiar SHA', click: withCurrentView(async () => {
+        const result = await copyHistorySha(path, hash, session);
+        if (result.error && session === latestOpen) await showFileError(result.error);
+      }) },
       {
         label: 'Ver en GitHub',
         enabled: Boolean(commit.url),

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src blob:; base-uri 'none'; form-action 'none'">
   <title>Visor Git</title>
   <link rel="stylesheet" href="styles.css">
   <script src="diff-view.js" defer></script>
@@ -175,7 +175,18 @@
     <section id="history-detail" class="history-detail" aria-label="Detalles del commit" hidden>
       <header class="diff-header">
         <h2 id="history-subject"></h2>
-        <p id="history-meta" class="history-meta"></p>
+        <div class="history-meta history-commit-meta">
+          <span id="history-avatar" class="history-avatar" aria-hidden="true"></span>
+          <span id="history-author"></span>
+          <time id="history-time"></time>
+          <span class="history-sha-field">
+            <code id="history-sha"></code>
+            <button id="history-copy-sha" type="button" aria-label="Copiar SHA" title="Copiar SHA">
+              <span class="history-copy-icon" aria-hidden="true"></span>
+            </button>
+          </span>
+          <span id="history-copy-status" role="status"></span>
+        </div>
       </header>
       <div class="history-columns">
         <section class="history-file-panel" aria-label="Archivos del commit">

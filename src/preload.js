@@ -15,6 +15,8 @@ contextBridge.exposeInMainWorld('visorgit', {
   readHistory: (path, offset) => ipcRenderer.invoke('history:list', path, offset),
   readCommitHistory: (path, hash, file) => ipcRenderer.invoke('history:commit', path, hash, file),
   showCommitMenu: (path, hash) => ipcRenderer.invoke('history:commit-menu', path, hash),
+  copyCommitSha: (path, hash) => ipcRenderer.invoke('history:copy-sha', path, hash),
+  readCommitAvatar: (path, hash) => ipcRenderer.invoke('history:avatar', path, hash),
   onHistoryReverted: (refresh) => { ipcRenderer.on('history:reverted', () => refresh()); },
   commitFiles: (selections, message) => ipcRenderer.invoke('worktree:commit', selections, message),
   revertPendingCommit: (selection) => ipcRenderer.invoke('worktree:revert-pending', selection),
