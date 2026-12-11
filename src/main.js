@@ -3,7 +3,7 @@ const { mkdirSync, writeFileSync } = require('node:fs');
 const { readFile, stat } = require('node:fs/promises');
 const { join, posix } = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { openWorktree, readDiff, readHistory, readCommitHistory, canDiscard, discardChanges, commitFiles, commitLines, fetchBranch, fetchAndPullWorktree, pushBranch, revertPendingCommit, absoluteFilePath, openInCode, desktopPath } = require('./worktree');
+const { openWorktree, readDiff, readHistory, readCommitHistory, readHistoryCommitInfo, canDiscard, discardChanges, commitFiles, commitLines, fetchBranch, fetchAndPullWorktree, pushBranch, revertPendingCommit, revertHistoryCommit, absoluteFilePath, openInCode, desktopPath } = require('./worktree');
 const {
   addSavedWorktree,
   findSavedWorktreeGroup,
@@ -470,6 +470,73 @@ app.whenReady().then(async () => {
   function showFileError(message) {
     return showAppDialog({ title: 'No se pudo completar la acción', message, action: 'Aceptar' });
   }
+
+  async function confirmHistoryRevert(worktree, commitHash, session) {
+    if (writing || discarding || session !== latestOpen ||
+        activeWorktrees.get(worktree.path)?.head !== commitHash) return;
+    discarding = true;
+    let result;
+    try {
+      const confirmed = await showAppDialog({
+        title: 'Revertir commit',
+        message: '¿Revertir el último commit de esta rama?',
+        detail: `${worktree.branch} · ${commitHash.slice(0, 12)}\n${worktree.path}\n\nLa rama local retrocederá y los cambios del commit quedarán preparados. Si ya publicaste el commit, el remoto lo conservará y la rama local puede quedar atrasada.`,
+        action: 'Revertir commit',
+        confirm: true,
+      });
+      if (!confirmed || session !== latestOpen) return;
+      await fetching?.result;
+      if (session !== latestOpen) return;
+      result = await revertHistoryCommit(worktree, {
+        branch: worktree.branch,
+        head: worktree.head,
+        commitHash,
+      });
+    } catch {
+      result = { error: 'No se pudo confirmar la reversión. Revisa el estado de Git.' };
+    } finally {
+      discarding = false;
+    }
+    if (session !== latestOpen || window.isDestroyed()) return;
+    if (result.error) {
+      window.webContents.send('worktree:changed');
+      await showFileError(result.error);
+    } else {
+      window.webContents.send('history:reverted');
+    }
+  }
+
+  ipcMain.handle('history:commit-menu', async (event, path, hash) => {
+    const worktree = isAppWindow(event) && activeWorktrees.get(path);
+    if (!worktree) return;
+    const session = latestOpen;
+    const commit = await readHistoryCommitInfo(worktree, hash);
+    if (session !== latestOpen || window.isDestroyed()) return;
+    if (commit.error) return showFileError(commit.error);
+    const withCurrentView = (action) => async () => {
+      if (session !== latestOpen || window.isDestroyed()) return;
+      try {
+        await action();
+      } catch {
+        if (session === latestOpen) await showFileError('No se pudo completar la acción del commit.');
+      }
+    };
+    Menu.buildFromTemplate([
+      {
+        label: 'Revertir commit',
+        enabled: Boolean(worktree.branch && worktree.head === hash && !writing && !discarding),
+        click: () => { void confirmHistoryRevert(worktree, hash, session); },
+      },
+      { type: 'separator' },
+      { label: 'Copiar mensaje commit', click: withCurrentView(() => clipboard.writeText(commit.message)) },
+      { label: 'Copiar SHA', click: withCurrentView(() => clipboard.writeText(commit.hash)) },
+      {
+        label: 'Ver en GitHub',
+        enabled: Boolean(commit.url),
+        click: withCurrentView(() => commit.url && shell.openExternal(commit.url)),
+      },
+    ]).popup({ window });
+  });
 
   async function openContainingFolder(path, isRepository = false) {
     const directory = await desktopPath(isRepository ? path : posix.dirname(path));

@@ -1211,6 +1211,11 @@ function refreshWorktree() {
 
 window.addEventListener('focus', refreshWorktree);
 window.visorgit.onWorktreeChanged(refreshWorktree);
+window.visorgit.onHistoryReverted(() => {
+  setRepositoryTab(changesTab);
+  changesTab.focus();
+  void refreshWorktree();
+});
 window.visorgit.onWorktreeSaved(({ repositories, path }) => renderSavedWorktrees(repositories, path));
 const initialSavedRepositoriesRevision = savedRepositoriesRevision;
 window.visorgit.getSavedWorktrees().then((repositories) => {

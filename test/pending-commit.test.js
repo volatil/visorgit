@@ -5,7 +5,8 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { promisify } = require('node:util');
 const { test } = require('node:test');
-const { openWorktree, commitFiles, fetchBranch, fetchWorktree, fetchAndPullWorktree, pushBranch, revertPendingCommit } = require('../src/worktree');
+const { openWorktree, commitFiles, fetchBranch, fetchWorktree, fetchAndPullWorktree, pushBranch, revertPendingCommit,
+  revertHistoryCommit, readHistoryCommitInfo } = require('../src/worktree');
 
 const exec = promisify(execFile);
 
@@ -68,6 +69,55 @@ function selectionFor(worktree) {
     commitHash: worktree.push.pendingCommit.hash,
   };
 }
+
+test('revierte el último commit publicado solo en local y conserva el índice y el árbol', async (t) => {
+  const repo = await fixture(t);
+  if (!repo) return;
+  const { local, root } = repo;
+  const initial = await git(local, ['rev-parse', 'HEAD']);
+  await commitTarget(local, 'Publicado\n\nDetalle del commit', 'publicado\n');
+  await git(local, ['push', 'origin', 'main']);
+  await writeFile(join(local, 'otro.txt'), 'preparado\n');
+  await git(local, ['add', 'otro.txt']);
+  await writeFile(join(local, 'otro.txt'), 'pendiente\n');
+  const worktree = await openWorktree(local);
+  const selection = { branch: worktree.branch, head: worktree.head, commitHash: worktree.head };
+  const indexBefore = await git(local, ['write-tree']);
+  const old = await revertHistoryCommit(worktree, { ...selection, commitHash: initial });
+  assert.match(old.error, /cambió/);
+  await git(local, ['switch', '-c', 'otra']);
+  assert.match((await revertHistoryCommit(worktree, selection)).error, /cambió/);
+  await git(local, ['switch', 'main']);
+  assert.deepEqual(await revertHistoryCommit(worktree, selection), {
+    branch: 'main', message: 'Publicado\n\nDetalle del commit',
+  });
+  assert.equal(await git(local, ['rev-parse', 'HEAD']), initial);
+  assert.equal(await git(join(root, 'remoto.git'), ['rev-parse', 'refs/heads/main']), worktree.head);
+  assert.equal(await git(local, ['write-tree']), indexBefore);
+  assert.equal(await readFile(join(local, 'otro.txt'), 'utf8'), 'pendiente\n');
+  assert.equal(await git(local, ['show', ':objetivo.txt']), 'publicado');
+});
+
+test('lee el mensaje completo y resuelve el remoto de GitHub del historial', async (t) => {
+  const repo = await fixture(t);
+  if (!repo) return;
+  const worktree = await commitTarget(repo.local, 'Asunto\n\nDetalle uno\nDetalle dos', 'texto\n');
+  const { head } = worktree;
+  await git(repo.local, ['remote', 'set-url', 'origin', 'https://github.com/Equipo/proyecto.git']);
+  const remote = await readHistoryCommitInfo(worktree, head);
+  assert.deepEqual(remote, {
+    hash: head,
+    message: 'Asunto\n\nDetalle uno\nDetalle dos',
+    url: `https://github.com/Equipo/proyecto/commit/${head}`,
+  });
+  await git(repo.local, ['remote', 'add', 'equipo', 'git@github.com:Otro/proyecto.git']);
+  await git(repo.local, ['config', 'branch.main.remote', 'equipo']);
+  assert.equal((await readHistoryCommitInfo(worktree, head)).url, `https://github.com/Otro/proyecto/commit/${head}`);
+  await git(repo.local, ['remote', 'set-url', 'equipo', 'https://github.com.ejemplo.invalid/Otro/proyecto.git']);
+  assert.equal((await readHistoryCommitInfo(worktree, head)).url, remote.url);
+  await git(repo.local, ['remote', 'set-url', 'origin', 'https://gitlab.com/Equipo/proyecto.git']);
+  assert.equal((await readHistoryCommitInfo(worktree, head)).url, undefined);
+});
 
 test('expone el commit pendiente y revierte el más reciente conservando el índice y el árbol', async (t) => {
   const repo = await fixture(t);

@@ -112,7 +112,15 @@ async function loadHistoryPage() {
   const fragment = document.createDocumentFragment();
   for (const commit of result.commits) {
     const metadata = commitMetadata(commit);
-    fragment.append(historyRow(commit.subject || '(Sin mensaje)', metadata, () => openHistoryCommit(path, commit)));
+    const row = historyRow(commit.subject || '(Sin mensaje)', metadata, () => openHistoryCommit(path, commit));
+    row.addEventListener('contextmenu', (event) => {
+      event.preventDefault();
+      void window.visorgit.showCommitMenu(path, commit.hash).catch(() => {
+        historyStatus.textContent = 'No se pudo abrir el menú del commit.';
+        historyStatus.hidden = false;
+      });
+    });
+    fragment.append(row);
   }
   historyCommits.append(fragment);
   historyOffset += result.commits.length;

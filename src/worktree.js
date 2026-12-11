@@ -514,7 +514,7 @@ async function readHistory(worktree, offset) {
 }
 
 async function readCommitHistory(worktree, hash, path) {
-  if (typeof hash !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(hash) || !worktree.head) {
+  if (!isCommitHash(hash) || !worktree.head) {
     return { error: 'El commit seleccionado ya no está disponible.' };
   }
   try {
@@ -542,6 +542,46 @@ async function readCommitHistory(worktree, hash, path) {
     return { message: binary ? 'Archivo binario. Git no ofrece un diff de texto.' : 'Este archivo no tiene cambios de texto en el commit.' };
   } catch {
     return { error: 'No se pudo leer el commit seleccionado.' };
+  }
+}
+
+function isCommitHash(hash) {
+  return typeof hash === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(hash);
+}
+
+function githubCommitUrl(remoteUrl, hash) {
+  const scp = /^(?:git@)?github\.com:([\w.-]+)\/([\w.-]+)$/i.exec(remoteUrl);
+  const uri = /^(?:https?:\/\/github\.com|ssh:\/\/git@github\.com(?::22)?|ssh:\/\/git@ssh\.github\.com:443)\/([\w.-]+)\/([\w.-]+)\/?$/i.exec(remoteUrl);
+  const match = scp ?? uri;
+  if (!match || !isCommitHash(hash)) return undefined;
+  const [, owner, repository] = match;
+  const name = repository.replace(/\.git$/i, '');
+  if (!name || [owner, name].some((part) => part === '.' || part === '..')) return undefined;
+  return `https://github.com/${owner}/${name}/commit/${hash}`;
+}
+
+async function readHistoryCommitInfo(worktree, hash) {
+  const unavailable = { error: 'El commit seleccionado ya no está disponible en el historial.' };
+  if (!isCommitHash(hash) || !worktree.head) return unavailable;
+  try {
+    await git(worktree, ['merge-base', '--is-ancestor', hash, worktree.head]);
+    const commit = (await git(worktree, ['show', '-s', '--format=format:%H%x00%B', hash, '--'])).toString('utf8');
+    const separator = commit.indexOf('\0');
+    if (commit.slice(0, separator) !== hash) return unavailable;
+    const message = commit.slice(separator + 1).replace(/\r?\n$/, '');
+    const upstream = worktree.branch ? (await git(worktree, [
+      'for-each-ref', '--format=%(upstream:remotename)', `refs/heads/${worktree.branch}`,
+    ])).toString().trim() : '';
+    for (const remote of new Set([upstream, 'origin'])) {
+      if (!remote || remote === '.') continue;
+      const result = await git(worktree, ['remote', 'get-url', '--', remote]).catch(() => null);
+      if (!result) continue;
+      const url = githubCommitUrl(result.toString().trim(), hash);
+      if (url) return { hash, message, url };
+    }
+    return { hash, message };
+  } catch {
+    return unavailable;
   }
 }
 
@@ -839,21 +879,31 @@ async function pushBranch(worktree) {
 }
 
 async function revertPendingCommit(worktree, selection) {
+  return revertLatestCommit(worktree, selection, true);
+}
+
+async function revertHistoryCommit(worktree, selection) {
+  return revertLatestCommit(worktree, selection, false);
+}
+
+async function revertLatestCommit(worktree, selection, pendingOnly) {
   const current = await readWorktree(worktree);
   if (current.error) return { error: current.error };
 
   const pendingCommit = current.push?.pendingCommit;
-  const targetMatches = current.branch === worktree.branch && current.branch === selection?.branch &&
-    current.head === worktree.head && current.head === selection?.head &&
+  const targetMatches = current.branch && current.branch === worktree.branch && current.branch === selection?.branch &&
+    isCommitHash(current.head) && current.head === worktree.head && current.head === selection?.head &&
+    current.head === selection?.commitHash;
+  const publicationMatches = current.push &&
     current.push?.key === worktree.push?.key && current.push?.key === selection?.key &&
     pendingCommit?.hash === worktree.push?.pendingCommit?.hash && pendingCommit?.hash === selection?.commitHash &&
     (current.push.publish || current.push.ahead > 0);
-  if (!targetMatches) {
+  if (!targetMatches || (pendingOnly && !publicationMatches)) {
     return { error: 'La rama, el commit o su estado de publicación cambió. Actualiza la lista y vuelve a intentarlo.' };
   }
 
   if (current.files.some(({ conflict }) => conflict)) {
-    return { error: 'Resuelve los conflictos antes de revertir el commit pendiente.' };
+    return { error: 'Resuelve los conflictos antes de revertir el commit.' };
   }
   const symbolicHead = (await git(current, ['symbolic-ref', '--quiet', 'HEAD'], true)).toString('utf8').trim();
   if (symbolicHead !== `refs/heads/${current.branch}`) {
@@ -865,15 +915,30 @@ async function revertPendingCommit(worktree, selection) {
   }
 
   try {
+    for (const marker of ['rebase-merge', 'rebase-apply', 'sequencer', 'BISECT_START']) {
+      const location = (await git(current, ['rev-parse', '--path-format=absolute', '--git-path', marker])).toString('utf8').trimEnd();
+      const local = current.nativePath ? location : await desktopPath(location);
+      const active = await stat(local).then(() => true).catch((error) => {
+        if (error.code === 'ENOENT') return false;
+        throw error;
+      });
+      if (active) return { error: 'Termina la operación Git en curso antes de revertir el commit.' };
+    }
+    const commit = (await git(current, ['cat-file', 'commit', current.head])).toString('utf8');
+    const separator = commit.indexOf('\n\n');
+    if (separator < 0) return { error: 'No se pudo leer el commit.' };
+    const parent = commit.slice(0, separator).split('\n')
+      .find((line) => line.startsWith('parent '))?.slice('parent '.length);
+    const message = commit.slice(separator + 2).replace(/\r?\n$/, '');
     const ref = `refs/heads/${current.branch}`;
     // Moving only the branch ref is equivalent to reset --soft: the index and working tree stay untouched.
     // Supplying the old HEAD makes the update atomic if another Git process changes the branch meanwhile.
-    if (pendingCommit.parent) {
-      await git(current, ['update-ref', '-m', 'reset: undo pending commit', ref, pendingCommit.parent, pendingCommit.hash]);
+    if (parent) {
+      await git(current, ['update-ref', '-m', 'reset: undo commit', ref, parent, current.head]);
     } else {
-      await git(current, ['update-ref', '-m', 'reset: undo pending commit', '-d', ref, pendingCommit.hash]);
+      await git(current, ['update-ref', '-m', 'reset: undo commit', '-d', ref, current.head]);
     }
-    return { branch: current.branch, message: pendingCommit.message };
+    return { branch: current.branch, message };
   } catch (error) {
     return {
       error: error.killed
@@ -888,6 +953,7 @@ module.exports = {
   readDiff,
   readHistory,
   readCommitHistory,
+  readHistoryCommitInfo,
   canDiscard,
   discardChanges,
   canCommitFile,
@@ -898,6 +964,7 @@ module.exports = {
   fetchAndPullWorktree,
   pushBranch,
   revertPendingCommit,
+  revertHistoryCommit,
   absoluteFilePath,
   openInCode,
   desktopPath,

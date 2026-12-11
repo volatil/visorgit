@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld('visorgit', {
   readDiff: (path, fileId, view, fingerprintOnly = false) => ipcRenderer.invoke('worktree:diff', path, fileId, view, fingerprintOnly),
   readHistory: (path, offset) => ipcRenderer.invoke('history:list', path, offset),
   readCommitHistory: (path, hash, file) => ipcRenderer.invoke('history:commit', path, hash, file),
+  showCommitMenu: (path, hash) => ipcRenderer.invoke('history:commit-menu', path, hash),
+  onHistoryReverted: (refresh) => { ipcRenderer.on('history:reverted', () => refresh()); },
   commitFiles: (selections, message) => ipcRenderer.invoke('worktree:commit', selections, message),
   revertPendingCommit: (selection) => ipcRenderer.invoke('worktree:revert-pending', selection),
   fetchWorktrees: (manual) => ipcRenderer.invoke('worktree:fetch', manual),
