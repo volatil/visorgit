@@ -55,6 +55,39 @@ Carga el perfil y vuelve a iniciar la aplicación como tu usuario habitual.
 sudo apparmor_parser -r /etc/apparmor.d/visorgit-electron && npm start
 ```
 
+## Fijar Visor Git en la barra de tareas o el dock de Linux
+
+Con las dependencias ya instaladas, crea un acceso directo desde la terminal. Si guardaste el proyecto en otra carpeta, ajusta las rutas de `Path` e `Icon`.
+
+```sh
+mkdir -p ~/.local/share/applications
+cat > ~/.local/share/applications/visorgit.desktop <<EOF
+[Desktop Entry]
+Type=Application
+Name=Visor Git
+Exec=bash -ic "npm start"
+Path=$HOME/proyectos/visorgit
+Terminal=true
+Icon=$HOME/proyectos/visorgit/src/assets/icon.png
+EOF
+```
+
+Busca **Visor Git** en el menú de aplicaciones y fíjalo a la barra de tareas o al dock desde su menú contextual. En GNOME, elige **Añadir a favoritos**.
+
+## Fijar Visor Git en la barra de tareas de Windows
+
+Puedes anclarlo a la **barra de tareas de Windows** con un acceso directo que ejecute `npm start` en WSL.
+
+1. En el escritorio, haz clic derecho y selecciona **Nuevo → Acceso directo**.
+2. En **Ubicación del elemento**, pega esto. Si guardaste el proyecto en otra carpeta, ajusta la ruta que sigue a `--cd`.
+
+   ```plaintext
+   %SystemRoot%\System32\cmd.exe /k wsl.exe --cd /mnt/c/Users/paulo/Proyectos/visorgit/ bash -ic "npm start"
+   ```
+
+3. Ponle **Visor Git** como nombre.
+4. Haz clic derecho sobre el acceso directo y selecciona **Mostrar más opciones → Anclar a la barra de tareas**.
+
 ## Pruebas
 
 ```sh
