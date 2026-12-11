@@ -13,6 +13,8 @@ npm ci
 npm start
 ```
 
+Si Ubuntu muestra un error de `chrome-sandbox`, consulta [Arranque en Ubuntu con AppArmor](#arranque-en-ubuntu-con-apparmor).
+
 Pulsa **Agregar repositorio** y selecciona la carpeta raíz del worktree. En Linux, selecciona una ruta local, como `/home/paulo/proyecto`. En Windows, puedes seleccionar una carpeta local o escribir una ruta de Ubuntu en la barra de direcciones del selector, como `\\wsl.localhost\Ubuntu\home\paulo\proyecto`. En las unidades de Windows, Visor Git intenta usar Git para Windows y recurre a Git de Ubuntu si la instalación nativa no está disponible o no reconoce el worktree. Si un archivo tiene cambios tanto preparados como pendientes, la misma fila muestra ambos estados.
 
 Los worktrees se guardan automáticamente al abrirlos. En **Repositorios guardados** aparecen agrupados por el nombre de su carpeta final. Al seleccionar una ruta se cargan sus cambios. Al seleccionar un grupo, como **tag_navidad · 3 worktrees**, se cargan los cambios de todos sus worktrees. La flecha junto al selector abre el menú con **Agregar repositorio**, **Renombrar repositorio** y **Remover repositorio**. Remover un repositorio quita su entrada de la lista.
@@ -24,6 +26,34 @@ Para restaurar un archivo modificado a la versión del último commit, haz clic 
 Marca los archivos que quieras incluir, escribe un mensaje y pulsa **Commit**. Puedes guardar varios commits locales y luego pulsar **Pushear** aunque la lista de archivos esté limpia. Si abriste un grupo, elige en el diálogo las ramas que quieres subir.
 
 **Fetch** consulta las ramas remotas de los worktrees abiertos y muestra cuántos commits quedan por traer. El visor también hace esta comprobación cada dos minutos y antes de cada push. Si la rama tiene commits remotos pendientes, el visor detiene el push para que puedas hacer pull primero.
+
+## Arranque en Ubuntu con AppArmor
+
+Si `npm start` termina con `The SUID sandbox helper binary was found, but is not configured correctly` y `sysctl -n kernel.apparmor_restrict_unprivileged_userns` devuelve `1`, crea un perfil que permita usar espacios de nombres de usuario al ejecutable de Electron de este proyecto. Electron usa ese permiso para iniciar su sandbox. [Documentación de Chromium](https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md)
+
+Desde la raíz del proyecto, imprime la ruta absoluta y abre el archivo del perfil como administrador.
+
+```sh
+realpath node_modules/electron/dist/electron
+sudoedit /etc/apparmor.d/visorgit-electron
+```
+
+Guarda este perfil con la ruta que imprimió `realpath` en lugar de la ruta del ejemplo. Si mueves el proyecto, actualiza la ruta y vuelve a cargar el perfil.
+
+```text
+abi <abi/4.0>,
+include <tunables/global>
+
+profile visorgit-electron "/home/paulo/proyecto/visorgit/node_modules/electron/dist/electron" flags=(unconfined) {
+  userns,
+}
+```
+
+Carga el perfil y vuelve a iniciar la aplicación como tu usuario habitual.
+
+```sh
+sudo apparmor_parser -r /etc/apparmor.d/visorgit-electron && npm start
+```
 
 ## Pruebas
 
