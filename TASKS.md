@@ -11,4 +11,6 @@
 - Renombrar ramas
 - Eliminar ramas
 1
+2
+6
 7
