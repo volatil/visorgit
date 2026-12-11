@@ -25,7 +25,7 @@ Para restaurar un archivo modificado a la versión del último commit, haz clic 
 
 Marca los archivos que quieras incluir, escribe un mensaje y pulsa **Commit**. Puedes guardar varios commits locales y luego pulsar **Pushear** aunque la lista de archivos esté limpia. Si abriste un grupo, elige en el diálogo las ramas que quieres subir.
 
-**Fetch** consulta las ramas remotas de los worktrees abiertos y muestra cuántos commits quedan por traer. El visor también hace esta comprobación cada dos minutos y antes de cada push. Si la rama tiene commits remotos pendientes, el visor detiene el push para que puedas hacer pull primero.
+**Fetch / Pull** ejecuta `git fetch --all` en los worktrees abiertos y luego hace pull desde `origin` en cada rama activa. El pull solo permite fast-forward. Si Git detiene el pull porque reemplazaría cambios locales, puedes guardarlos temporalmente y continuar. El visor los restaura al terminar y conserva el stash si aparecen conflictos, con la opción de abrir el repositorio en Visual Studio Code. Cada dos minutos y antes de cada push, el visor consulta la rama remota de seguimiento para mostrar los commits pendientes de integrar.
 
 ## Arranque en Ubuntu con AppArmor
 

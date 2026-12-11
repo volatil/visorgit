@@ -62,7 +62,7 @@ appDialog.addEventListener('close', () => {
   window.visorgit.answerAppDialog(appDialogId, appDialog.returnValue === 'accept');
 });
 
-window.visorgit.onAppDialog(({ id, title, message, detail, action, confirm }) => {
+window.visorgit.onAppDialog(({ id, title, message, detail, action, cancelAction, confirm }) => {
   if (appDialog.open) {
     window.visorgit.answerAppDialog(id, false);
     return;
@@ -74,6 +74,7 @@ window.visorgit.onAppDialog(({ id, title, message, detail, action, confirm }) =>
   appDialogDetail.textContent = detail ?? '';
   appDialogDetail.hidden = !detail;
   appDialogAccept.textContent = action;
+  appDialogCancel.textContent = cancelAction ?? 'Cancelar';
   appDialogCancel.hidden = !confirm;
   appDialog.showModal();
   (confirm ? appDialogCancel : appDialogAccept).focus();
@@ -660,12 +661,12 @@ function updateGitButtons() {
     : 'Archivos con cambios';
   commitButton.disabled = busy || !checkedFiles.size || !commitMessage.value.trim();
   pushButton.disabled = busy || !pendingBranches().length;
-  fetchButton.disabled = busy || checkingRemote || !members.some(({ push }) => push);
+  fetchButton.disabled = busy || checkingRemote || !members.length;
   fetchCount.hidden = !incoming;
   fetchCount.textContent = incoming;
   for (const button of pendingCommits.querySelectorAll('.revert-pending')) button.disabled = busy;
   if (!fetchButton.dataset.feedback && !fetchButton.dataset.operationError) {
-    fetchButton.title = incoming ? incomingDescription(incoming) : 'Consultar cambios en el remoto';
+    fetchButton.title = incoming ? incomingDescription(incoming) : 'Descargar e integrar cambios desde origin';
   }
 }
 
@@ -707,7 +708,9 @@ function operationResult(result, success) {
   if (result.skipped) return { state: 'error', message: 'Espera a que termine la operación en curso.' };
   const failed = result.results.some(({ error }) => error);
   const lines = result.results.map((entry) => {
-    const status = entry.error || success(entry);
+    const status = entry.error || (entry.cancelled
+      ? 'Fetch completado. Pull cancelado y cambios locales conservados.'
+      : entry.warning || success(entry));
     return result.results.length > 1 ? `${entry.path}\n${status}` : status;
   });
   return { state: failed ? 'error' : 'success', message: lines.join('\n\n') };
@@ -751,24 +754,23 @@ commitMessage.addEventListener('input', updateGitButtons);
 
 async function checkRemote(manual = false) {
   if (fetchButton.disabled || !worktreeSession) return;
+  if (!manual && !activeView?.members.some(({ push }) => push)) return;
   const session = worktreeSession;
   checkingRemote = true;
   manualFetch = manual;
   updateGitButtons();
-  if (manual) showButtonFeedback(fetchButton, 'loading', 'Consultando el remoto…');
+  if (manual) showButtonFeedback(fetchButton, 'loading', 'Descargando e integrando cambios…');
 
   let feedback;
   try {
-    const result = await window.visorgit.fetchWorktrees();
+    const result = await window.visorgit.fetchWorktrees(manual);
     if (session !== worktreeSession) return;
     if (manual) {
-      feedback = operationResult(result, ({ behind }) => behind
-        ? `Hay ${incomingDescription(behind)} para traer con pull.`
-        : 'No hay commits remotos pendientes.');
+      feedback = operationResult(result, () => 'Fetch y pull completados.');
     }
-    if (!result.skipped && !result.error) await refreshWorktree();
+    if (!result.skipped) await refreshWorktree();
   } catch {
-    feedback = { state: 'error', message: 'No se pudo consultar el remoto.' };
+    feedback = { state: 'error', message: 'No se pudo completar Fetch / Pull.' };
   } finally {
     checkingRemote = false;
     manualFetch = false;

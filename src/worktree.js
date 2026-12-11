@@ -1,5 +1,5 @@
 const { execFile } = require('node:child_process');
-const { createHash } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const { lstat, stat, unlink } = require('node:fs/promises');
 const { join, posix, win32 } = require('node:path');
 const { promisify } = require('node:util');
@@ -92,8 +92,11 @@ async function desktopPath(path) {
   return stdout.toString('utf8').replace(/\n$/, '');
 }
 
-async function git(repo, args, acceptChanges = false, environment = []) {
-  const command = ['--no-optional-locks', '--literal-pathspecs', '-c', 'core.fsmonitor=false', '-C', repo.nativePath ?? repo.path, ...args];
+async function git(repo, args, acceptChanges = false, environment = [], literalPathspecs = true) {
+  const command = [
+    '--no-optional-locks', ...(literalPathspecs ? ['--literal-pathspecs'] : []),
+    '-c', 'core.fsmonitor=false', '-C', repo.nativePath ?? repo.path, ...args,
+  ];
   if (!repo.nativePath) return runInWsl([...environment, 'git', ...command], acceptChanges);
 
   const env = { ...process.env, LC_ALL: 'C' };
@@ -163,6 +166,194 @@ async function readPushState(repo, { branch, head }) {
   return { remote, ref, tracking, key, ahead, behind, publish, setUpstream: !upstreamRemote, pendingCommit };
 }
 
+const fetchEnvironment = ['GIT_TERMINAL_PROMPT=0', 'GIT_ASKPASS=/bin/false', 'GCM_INTERACTIVE=Never', 'SSH_ASKPASS_REQUIRE=never'];
+
+async function fetchWorktree(repo) {
+  try {
+    if (!(await git(repo, ['remote'])).length) {
+      return { error: 'El repositorio no tiene remotos configurados.' };
+    }
+    await git(repo, ['fetch', '--all', '--no-recurse-submodules'], false, fetchEnvironment);
+  } catch (error) {
+    return { error: error.killed
+      ? 'El remoto tardó demasiado en responder al fetch.'
+      : 'No se pudieron actualizar todos los remotos. Revisa la conexión y el acceso.' };
+  }
+  return readWorktree(repo);
+}
+
+function overwrittenFiles(stderr) {
+  const files = [];
+  let listing = false;
+  for (const line of stderr.split(/\r?\n/)) {
+    if (/^(?:error: )?(?:Your local changes to the following files|The following untracked working tree files) would be overwritten by merge:$/.test(line)) {
+      listing = true;
+      continue;
+    }
+    if (!listing) continue;
+    if (!line || /^(?:Please commit|Please move|Aborting|error: )/.test(line)) {
+      listing = false;
+      continue;
+    }
+    files.push(line.replace(/^\t/, '').replace(/^ {4}/, ''));
+  }
+  return [...new Set(files)];
+}
+
+function pullError(error) {
+  const stderr = error.stderr?.toString() ?? '';
+  const files = overwrittenFiles(stderr);
+  if (files.length) return { overwrittenFiles: files };
+
+  const reason = error.killed
+    ? 'Git tardó demasiado en completar el pull.'
+    : stderr.includes('Not possible to fast-forward')
+      ? 'La rama local y la remota divergieron. El pull requiere una integración manual.'
+      : stderr.includes('would be overwritten')
+        ? 'El pull se detuvo porque sobrescribiría archivos locales.'
+        : 'No se pudo hacer pull desde origin. Revisa que la rama exista y que tengas acceso.';
+  return { error: `Fetch completado. ${reason}` };
+}
+
+async function pullWorktree(repo) {
+  const ref = repo.push?.remote === 'origin' ? repo.push.ref : `refs/heads/${repo.branch}`;
+  try {
+    await git(repo, [
+      '-c', 'core.quotePath=false', 'pull', '--ff-only', '--no-rebase', '--no-autostash', '--no-recurse-submodules', '--', 'origin', ref,
+    ], false, fetchEnvironment);
+    return { branch: repo.branch };
+  } catch (error) {
+    return pullError(error);
+  }
+}
+
+async function findStash(repo, hash) {
+  const entries = (await git(repo, ['stash', 'list', '--format=%H%x00%gd%x00%gs'], false, [], false))
+    .toString('utf8').split('\n').filter(Boolean).map((line) => {
+      const [entryHash, ref, subject] = line.split('\0');
+      return { hash: entryHash, ref, subject };
+    });
+  return entries.find((entry) => entry.hash === hash);
+}
+
+function untrackedStashConflicts(stderr) {
+  return stderr.split(/\r?\n/)
+    .map((line) => /^(.*) already exists, no checkout$/.exec(line)?.[1])
+    .filter(Boolean);
+}
+
+async function createWorktreeStash(repo) {
+  const marker = `Visor Git Fetch-Pull ${randomUUID()}`;
+  try {
+    await git(repo, ['stash', 'push', '--include-untracked', '--message', marker], false, [], false);
+  } catch {
+    return { error: 'No se pudieron guardar temporalmente los cambios locales.' };
+  }
+
+  let entries;
+  try {
+    entries = (await git(repo, ['stash', 'list', '--format=%H%x00%gs'], false, [], false))
+      .toString('utf8').split('\n').filter(Boolean);
+  } catch {
+    return { error: 'Se intentó guardar los cambios, pero no se pudo verificar el respaldo. Revisa git stash antes de continuar.' };
+  }
+
+  const stash = entries.map((line) => line.split('\0'))
+    .find(([, subject]) => subject?.includes(marker));
+  return stash ? { hash: stash[0] } : { unchanged: true };
+}
+
+async function restoreWorktreeStash(repo, hash) {
+  try {
+    await git(repo, ['stash', 'apply', '--index', hash], false, [], false);
+  } catch (error) {
+    const refreshed = await readWorktree(repo);
+    if (refreshed.error) {
+      return { error: 'No se pudieron restaurar los cambios locales. El stash se conservó para recuperarlos.' };
+    }
+    const stderr = error.stderr?.toString() ?? '';
+    const conflicts = [...new Set([
+      ...refreshed.files.filter(({ conflict }) => conflict).map(({ path }) => path),
+      ...(stderr.includes('could not restore untracked files from stash') ? untrackedStashConflicts(stderr) : []),
+    ])];
+    if (conflicts.length) return { repo: refreshed, conflicts, stash: hash };
+    const reason = stderr.trim();
+    return { error: `No se pudieron restaurar los cambios locales. El stash se conservó para recuperarlos.${reason ? ` ${reason}` : ''}` };
+  }
+
+  const refreshed = await readWorktree(repo);
+  if (refreshed.error) return { error: 'Se restauraron los cambios, pero no se pudo verificar el estado. El stash se conservó.' };
+  if (refreshed.files.some(({ conflict }) => conflict)) {
+    const conflicts = refreshed.files.filter(({ conflict }) => conflict).map(({ path }) => path);
+    return { repo: refreshed, conflicts, stash: hash };
+  }
+
+  try {
+    const stash = await findStash(repo, hash);
+    if (stash) {
+      const currentHash = (await git(repo, ['rev-parse', '--verify', stash.ref])).toString('utf8').trim();
+      if (currentHash !== hash) {
+        return { repo: refreshed, warning: 'Los cambios se restauraron. El respaldo sigue en git stash porque la lista cambió durante la operación.' };
+      }
+      await git(repo, ['stash', 'drop', stash.ref], false, [], false);
+    }
+  } catch {
+    return { repo: refreshed, warning: 'Los cambios se restauraron. No se pudo quitar el respaldo de git stash.' };
+  }
+
+  return { repo: refreshed };
+}
+
+async function fetchAndPullWorktree(repo, { confirmStash, onConflicts } = {}) {
+  const fetched = await fetchWorktree(repo);
+  if (fetched.error) return fetched;
+  if (!fetched.branch) return { error: 'Fetch completado. Selecciona una rama local para hacer pull desde origin.' };
+  if (fetched.branch !== repo.branch || fetched.head !== repo.head) {
+    return { error: 'Fetch completado. La rama o sus commits cambiaron. Vuelve a intentar el pull.' };
+  }
+  if (fetched.files.some(({ conflict }) => conflict)) {
+    return { error: 'Resuelve los conflictos existentes antes de hacer pull.' };
+  }
+
+  const pulled = await pullWorktree(fetched);
+  if (pulled.error || !pulled.overwrittenFiles) return pulled;
+
+  const accepted = await confirmStash?.({ repo: fetched, files: pulled.overwrittenFiles });
+  if (!accepted) return { branch: fetched.branch, cancelled: true };
+
+  const stashed = await createWorktreeStash(fetched);
+  if (stashed.error) return stashed;
+  if (stashed.unchanged) {
+    const retried = await pullWorktree(fetched);
+    return retried.overwrittenFiles
+      ? { error: 'Los cambios locales cambiaron después de mostrar la confirmación. Vuelve a intentar Fetch / Pull.' }
+      : retried;
+  }
+
+  const retried = await pullWorktree(fetched);
+  if (retried.error || retried.overwrittenFiles) {
+    const restored = await restoreWorktreeStash(fetched, stashed.hash);
+    if (restored.conflicts) {
+      const openError = await onConflicts?.({ repo: restored.repo, files: restored.conflicts, stash: restored.stash });
+      return {
+        error: `${retried.error ?? 'El pull se detuvo por archivos locales.'} Los cambios quedaron en conflicto al restaurarlos; se conservó el stash.${openError ? ` ${openError}` : ''}`,
+      };
+    }
+    if (restored.error) return { error: `${retried.error ?? 'No se pudo completar el pull.'} ${restored.error}` };
+    return { error: `${retried.error ?? 'El pull se detuvo por archivos locales.'} Los cambios locales se restauraron.${restored.warning ? ` ${restored.warning}` : ''}` };
+  }
+
+  const restored = await restoreWorktreeStash(fetched, stashed.hash);
+  if (restored.conflicts) {
+    const openError = await onConflicts?.({ repo: restored.repo, files: restored.conflicts, stash: restored.stash });
+    return {
+      error: `El pull se completó, pero los cambios locales entraron en conflicto al restaurarlos. Se conservó una copia en git stash.${openError ? ` ${openError}` : ''}`,
+    };
+  }
+  if (restored.error) return { error: `El pull se completó. ${restored.error}` };
+  return { branch: fetched.branch, warning: restored.warning };
+}
+
 async function fetchBranch(repo) {
   const { push } = repo;
   if (!push?.tracking.startsWith('refs/remotes/')) {
@@ -173,7 +364,7 @@ async function fetchBranch(repo) {
     await git(repo, [
       'fetch', '--no-tags', '--no-prune', '--no-recurse-submodules', '--no-auto-maintenance', '--no-write-fetch-head', '--refmap=',
       '--', push.remote, `+${push.ref}:${push.tracking}`,
-    ], false, ['GIT_TERMINAL_PROMPT=0', 'GIT_ASKPASS=/bin/false', 'GCM_INTERACTIVE=Never', 'SSH_ASKPASS_REQUIRE=never']);
+    ], false, fetchEnvironment);
   } catch (error) {
     const missingRef = error.code === 128 && error.stderr?.toString().split(/\r?\n/)
       .includes(`fatal: couldn't find remote ref ${push.ref}`);
@@ -563,6 +754,8 @@ module.exports = {
   canCommitFile,
   commitFiles,
   fetchBranch,
+  fetchWorktree,
+  fetchAndPullWorktree,
   pushBranch,
   revertPendingCommit,
   absoluteFilePath,

@@ -2,7 +2,7 @@ const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net, 
 const { stat } = require('node:fs/promises');
 const { join, posix } = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { openWorktree, readDiff, canDiscard, discardChanges, commitFiles, fetchBranch, pushBranch, revertPendingCommit, absoluteFilePath, openInCode, desktopPath } = require('./worktree');
+const { openWorktree, readDiff, canDiscard, discardChanges, commitFiles, fetchBranch, fetchAndPullWorktree, pushBranch, revertPendingCommit, absoluteFilePath, openInCode, desktopPath } = require('./worktree');
 const {
   addSavedWorktree,
   findSavedWorktreeGroup,
@@ -261,12 +261,44 @@ app.whenReady().then(async () => {
     }
   }
 
-  ipcMain.handle('worktree:fetch', async (event) => {
+  ipcMain.handle('worktree:fetch', async (event, manual) => {
     if (!isAppWindow(event)) return { error: 'No se pudo iniciar el fetch desde esta ventana.' };
     if (writing || discarding) return { skipped: true };
+    if (manual === true) {
+      if (fetching) return { skipped: true };
+      if (!activeWorktrees.size) return { error: 'No hay árboles de trabajo para actualizar.' };
+      return writeWorktrees([...activeWorktrees.values()], (worktree) => fetchAndPullWorktree(worktree, {
+        confirmStash: ({ repo, files }) => showAppDialog({
+          title: 'Cambios locales impiden el pull',
+          message: 'El pull reemplazaría estos archivos. ¿Quieres guardar los cambios y continuar?',
+          detail: `${repo.name ? `${repo.name}\n` : ''}${repo.path}\n\n${files.join('\n')}\n\nSe guardarán temporalmente los cambios preparados, pendientes y sin seguimiento.`,
+          action: 'Guardar cambios y continuar',
+          cancelAction: 'Cerrar',
+          confirm: true,
+        }),
+        onConflicts: async ({ repo, files, stash }) => {
+          const shouldOpenInCode = await showAppDialog({
+            title: 'Conflictos al restaurar los cambios',
+            message: 'El pull se completó, pero algunos cambios locales entraron en conflicto al restaurarlos.',
+            detail: `${repo.name ? `${repo.name}\n` : ''}${repo.path}\n\n${files.join('\n')}\n\nSe conservó el respaldo en git stash (${stash.slice(0, 7)}).`,
+            action: 'Abrir en VS Code',
+            cancelAction: 'Cerrar',
+            confirm: true,
+          });
+          if (!shouldOpenInCode) return;
+          try {
+            await openInCode(repo.path);
+          } catch {
+            return process.platform === 'win32'
+              ? 'No se pudo abrir VS Code. Comprueba que el comando code esté disponible en Ubuntu WSL.'
+              : 'No se pudo abrir VS Code. Comprueba que el comando code esté disponible en el PATH.';
+          }
+        },
+      }));
+    }
     if (fetching) return fetching.selection === activeSelection ? fetching.result : { skipped: true };
     const worktrees = [...activeWorktrees.values()].filter(({ push }) => push);
-    if (!worktrees.length) return { error: 'Los worktrees abiertos no tienen una rama remota para consultar.' };
+    if (!worktrees.length) return { error: 'No hay árboles de trabajo para consultar.' };
 
     const fetch = {
       selection: activeSelection,

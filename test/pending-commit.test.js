@@ -1,11 +1,11 @@
 const assert = require('node:assert/strict');
 const { execFile } = require('node:child_process');
-const { mkdtemp, mkdir, rm, writeFile } = require('node:fs/promises');
+const { mkdtemp, mkdir, readFile, rm, writeFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { promisify } = require('node:util');
 const { test } = require('node:test');
-const { openWorktree, commitFiles, fetchBranch, pushBranch, revertPendingCommit } = require('../src/worktree');
+const { openWorktree, commitFiles, fetchBranch, fetchWorktree, fetchAndPullWorktree, pushBranch, revertPendingCommit } = require('../src/worktree');
 
 const exec = promisify(execFile);
 
@@ -165,10 +165,196 @@ test('fetch detecta commits remotos nuevos y bloquea el push de una rama atrasad
   assert.equal(fetched.error, undefined);
   assert.equal(fetched.push.behind, 1);
   assert.equal(fetched.push.ahead, 1);
+  const pulled = await fetchAndPullWorktree(pending);
+  assert.match(pulled.error, /divergieron/);
   const result = await pushBranch(pending);
   assert.match(result.error, /Push detenido.*1 commit remoto pendiente/);
   assert.equal(await git(remote, ['rev-parse', 'main']), await git(other, ['rev-parse', 'HEAD']));
   assert.equal(await git(repo.local, ['rev-parse', 'HEAD']), pending.head);
+});
+
+test('Fetch / Pull guarda cambios, hace fast-forward y restaura índice y árbol de trabajo', async (t) => {
+  const repo = await fixture(t);
+  if (!repo) return;
+  const local = repo.local;
+  const publisher = join(repo.root, 'publicador');
+  await writeFile(join(local, 'otro.txt'), 'base\nlinea dos\nbase remota\n');
+  await git(local, ['add', '--', 'otro.txt']);
+  await git(local, ['-c', 'user.name=Visor Git', '-c', 'user.email=visor@example.test',
+    '-c', 'commit.gpgsign=false', 'commit', '-m', 'Base para restaurar cambios']);
+  await git(local, ['push', 'origin', 'main']);
+  await git(repo.root, ['clone', '--branch', 'main', join(repo.root, 'remoto.git'), publisher]);
+  await writeFile(join(publisher, 'otro.txt'), 'base\nlinea dos\nremoto\n');
+  await git(publisher, ['add', '--', 'otro.txt']);
+  await git(publisher, ['-c', 'user.name=Visor Git', '-c', 'user.email=visor@example.test',
+    '-c', 'commit.gpgsign=false', 'commit', '-m', 'Avance remoto']);
+  await git(publisher, ['push', 'origin', 'main']);
+
+  await writeFile(join(local, 'otro.txt'), 'local\nlinea dos\nbase remota\n');
+  await writeFile(join(local, 'objetivo.txt'), 'preparado\n');
+  await git(local, ['add', '--', 'objetivo.txt']);
+  await writeFile(join(local, 'objetivo.txt'), 'preparado y pendiente\n');
+  await writeFile(join(local, 'nuevo.txt'), 'sin seguimiento\n');
+  const worktree = await openWorktree(local);
+  let blockedFiles;
+  const result = await fetchAndPullWorktree(worktree, {
+    confirmStash: async ({ files }) => {
+      blockedFiles = files;
+      return true;
+    },
+  });
+
+  assert.deepEqual(blockedFiles, ['otro.txt']);
+  assert.equal(result.error, undefined);
+  assert.equal(result.branch, 'main');
+  const refreshed = await openWorktree(local);
+  assert.equal(refreshed.push.behind, 0);
+  assert.equal(refreshed.head, await git(publisher, ['rev-parse', 'HEAD']));
+  assert.equal(await git(local, ['diff', '--cached', '--', 'objetivo.txt']).then((diff) => diff.includes('+preparado')), true);
+  assert.equal(await git(local, ['diff', '--', 'objetivo.txt']).then((diff) => diff.includes('+preparado y pendiente')), true);
+  assert.equal(await git(local, ['diff', '--', 'otro.txt']).then((diff) => diff.includes('+local')), true);
+  assert.equal(await git(local, ['show', 'HEAD:otro.txt']), 'base\nlinea dos\nremoto');
+  assert.equal(await git(local, ['ls-files', '--others', '--exclude-standard']), 'nuevo.txt');
+  assert.equal(await git(local, ['stash', 'list', '--format=%gs']).then((list) => list.includes('Visor Git Fetch-Pull')), false);
+});
+
+test('cancelar el stash conserva cambios locales y solo completa el fetch', async (t) => {
+  const repo = await fixture(t);
+  if (!repo) return;
+  const publisher = join(repo.root, 'publicador');
+  const remote = join(repo.root, 'remoto.git');
+  await git(repo.root, ['clone', '--branch', 'main', remote, publisher]);
+  await writeFile(join(publisher, 'otro.txt'), 'remoto\n');
+  await writeFile(join(publisher, 'nuevo.txt'), 'archivo remoto\n');
+  await git(publisher, ['add', '--', 'otro.txt', 'nuevo.txt']);
+  await git(publisher, ['-c', 'user.name=Visor Git', '-c', 'user.email=visor@example.test',
+    '-c', 'commit.gpgsign=false', 'commit', '-m', 'Avance remoto']);
+  await git(publisher, ['push', 'origin', 'main']);
+  await writeFile(join(repo.local, 'otro.txt'), 'preparado\n');
+  await git(repo.local, ['add', '--', 'otro.txt']);
+  await writeFile(join(repo.local, 'otro.txt'), 'preparado y pendiente\n');
+  await writeFile(join(repo.local, 'nuevo.txt'), 'sin seguimiento\n');
+  const worktree = await openWorktree(repo.local);
+  const stagedTreeBefore = await git(repo.local, ['write-tree']);
+  const unstagedDiffBefore = await git(repo.local, ['diff', '--', 'otro.txt']);
+  let blockedFiles;
+
+  const result = await fetchAndPullWorktree(worktree, {
+    confirmStash: async ({ files }) => { blockedFiles = files; return false; },
+  });
+
+  assert.deepEqual(blockedFiles, ['otro.txt', 'nuevo.txt']);
+  assert.equal(result.cancelled, true);
+  assert.equal(await git(repo.local, ['rev-parse', 'HEAD']), worktree.head);
+  assert.equal(await git(repo.local, ['show', 'HEAD:otro.txt']), 'base');
+  assert.equal(await git(repo.local, ['write-tree']), stagedTreeBefore);
+  assert.equal(await git(repo.local, ['diff', '--', 'otro.txt']), unstagedDiffBefore);
+  assert.equal((await readFile(join(repo.local, 'otro.txt'), 'utf8')).replace(/\r\n/g, '\n'), 'preparado y pendiente\n');
+  assert.equal(await git(repo.local, ['ls-files', '--others', '--exclude-standard']), 'nuevo.txt');
+  assert.equal(await git(repo.local, ['rev-parse', 'refs/remotes/origin/main']), await git(publisher, ['rev-parse', 'HEAD']));
+  assert.equal(await git(repo.local, ['stash', 'list']), '');
+});
+
+test('conserva el stash y ofrece VS Code cuando los cambios restaurados entran en conflicto', async (t) => {
+  const repo = await fixture(t);
+  if (!repo) return;
+  const publisher = join(repo.root, 'publicador');
+  await git(repo.root, ['clone', '--branch', 'main', join(repo.root, 'remoto.git'), publisher]);
+  await writeFile(join(publisher, 'objetivo.txt'), 'remoto\n');
+  await git(publisher, ['add', '--', 'objetivo.txt']);
+  await git(publisher, ['-c', 'user.name=Visor Git', '-c', 'user.email=visor@example.test',
+    '-c', 'commit.gpgsign=false', 'commit', '-m', 'Cambio remoto conflictivo']);
+  await git(publisher, ['push', 'origin', 'main']);
+  await writeFile(join(repo.local, 'objetivo.txt'), 'local\n');
+  const worktree = await openWorktree(repo.local);
+  let opened;
+
+  const result = await fetchAndPullWorktree(worktree, {
+    confirmStash: async () => true,
+    onConflicts: async (details) => { opened = details; },
+  });
+
+  assert.match(result.error, /conflicto/i);
+  assert.deepEqual(opened.files, ['objetivo.txt']);
+  assert.equal(await git(repo.local, ['rev-parse', 'HEAD']), await git(publisher, ['rev-parse', 'HEAD']));
+  assert.equal((await openWorktree(repo.local)).files.find(({ path }) => path === 'objetivo.txt').conflict, true);
+  assert.equal(await git(repo.local, ['stash', 'list', '--format=%H']).then((list) => list.split('\n').includes(opened.stash)), true);
+  assert.match(await git(repo.local, ['stash', 'list', '--format=%gs']), /Visor Git Fetch-Pull/);
+});
+
+test('conserva el stash y ofrece VS Code si un archivo local sin seguimiento choca con uno remoto', async (t) => {
+  const repo = await fixture(t);
+  if (!repo) return;
+  const publisher = join(repo.root, 'publicador');
+  await git(repo.root, ['clone', '--branch', 'main', join(repo.root, 'remoto.git'), publisher]);
+  await writeFile(join(publisher, 'nuevo.txt'), 'remoto\n');
+  await git(publisher, ['add', '--', 'nuevo.txt']);
+  await git(publisher, ['-c', 'user.name=Visor Git', '-c', 'user.email=visor@example.test',
+    '-c', 'commit.gpgsign=false', 'commit', '-m', 'Nuevo archivo remoto']);
+  await git(publisher, ['push', 'origin', 'main']);
+  await writeFile(join(repo.local, 'nuevo.txt'), 'local\n');
+  const worktree = await openWorktree(repo.local);
+  let opened;
+
+  const result = await fetchAndPullWorktree(worktree, {
+    confirmStash: async () => true,
+    onConflicts: async (details) => { opened = details; },
+  });
+
+  assert.match(result.error, /conflicto/i);
+  assert.deepEqual(opened.files, ['nuevo.txt']);
+  assert.equal(await git(repo.local, ['rev-parse', 'HEAD']), await git(publisher, ['rev-parse', 'HEAD']));
+  assert.equal(await git(repo.local, ['show', 'HEAD:nuevo.txt']), 'remoto');
+  assert.equal(await git(repo.local, ['stash', 'list', '--format=%H']).then((list) => list.split('\n').includes(opened.stash)), true);
+  assert.match(await git(repo.local, ['stash', 'list', '--format=%gs']), /Visor Git Fetch-Pull/);
+});
+
+test('restaura el stash si el pull deja de poder avanzar rápidamente', async (t) => {
+  const repo = await fixture(t);
+  if (!repo) return;
+  const publisher = join(repo.root, 'publicador');
+  await git(repo.root, ['clone', '--branch', 'main', join(repo.root, 'remoto.git'), publisher]);
+  await writeFile(join(publisher, 'otro.txt'), 'base\nremoto\n');
+  await git(publisher, ['add', '--', 'otro.txt']);
+  await git(publisher, ['-c', 'user.name=Visor Git', '-c', 'user.email=visor@example.test',
+    '-c', 'commit.gpgsign=false', 'commit', '-m', 'Avance remoto']);
+  await git(publisher, ['push', 'origin', 'main']);
+  await writeFile(join(repo.local, 'otro.txt'), 'local\n');
+  const worktree = await openWorktree(repo.local);
+  let localCommit;
+
+  const result = await fetchAndPullWorktree(worktree, {
+    confirmStash: async () => {
+      await writeFile(join(repo.local, 'objetivo.txt'), 'commit local\n');
+      await git(repo.local, ['add', '--', 'objetivo.txt']);
+      await git(repo.local, ['-c', 'user.name=Visor Git', '-c', 'user.email=visor@example.test',
+        '-c', 'commit.gpgsign=false', 'commit', '-m', 'Commit local durante la confirmación']);
+      localCommit = await git(repo.local, ['rev-parse', 'HEAD']);
+      return true;
+    },
+  });
+
+  assert.match(result.error, /divergieron/);
+  assert.equal(await git(repo.local, ['rev-parse', 'HEAD']), localCommit);
+  assert.equal((await readFile(join(repo.local, 'otro.txt'), 'utf8')).replace(/\r\n/g, '\n'), 'local\n');
+  assert.equal(await git(repo.local, ['stash', 'list']), '');
+});
+
+test('el fetch manual trae otras ramas y etiquetas incluso con HEAD separado', async (t) => {
+  const repo = await fixture(t);
+  if (!repo) return;
+  const remote = join(repo.root, 'remoto.git');
+  const head = await git(repo.local, ['rev-parse', 'HEAD']);
+  await git(remote, ['update-ref', 'refs/heads/otra-rama', head]);
+  await git(remote, ['update-ref', 'refs/tags/v1', head]);
+  await git(repo.local, ['checkout', '--detach']);
+  const worktree = await openWorktree(repo.local);
+  assert.equal(worktree.push, null);
+  const refreshed = await fetchWorktree(worktree);
+  assert.equal(refreshed.error, undefined);
+  assert.equal(refreshed.head, head);
+  assert.equal(await git(repo.local, ['rev-parse', 'refs/remotes/origin/otra-rama']), head);
+  assert.equal(await git(repo.local, ['rev-parse', 'refs/tags/v1']), head);
 });
 
 test('revierte el primer commit de una rama publicada como pendiente y conserva sus archivos preparados', async (t) => {
