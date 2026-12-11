@@ -1,6 +1,6 @@
-- Siempre abrir maximizada la ventana
-- Poder agregar lineas especificas de un archivo modificado
-- ATAJO TECLADO: crtl + a (abre proyecto en github)
+✅ Siempre abrir maximizada la ventana
+✅ Poder agregar lineas especificas de un archivo modificado
+✅ ATAJO TECLADO: crtl + a (abre proyecto en github)
 - HISTORIAL DE COMMITS: crear y ver los cambios que se hicieron
 - HISTORIAL DE COMMITS: copiar mensaje commit
 - HISTORIAL DE COMMITS: copiar SHA
@@ -10,7 +10,3 @@
 - Poder cambiarse entre ramas
 - Renombrar ramas
 - Eliminar ramas
-1
-2
-6
-7
