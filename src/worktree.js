@@ -1,10 +1,11 @@
 const { execFile } = require('node:child_process');
 const { createHash, randomUUID } = require('node:crypto');
-const { lstat, stat, unlink } = require('node:fs/promises');
-const { join, posix, win32 } = require('node:path');
+const { lstat, mkdir, mkdtemp, rm, stat, unlink, writeFile } = require('node:fs/promises');
+const { tmpdir } = require('node:os');
+const { dirname, join, posix, win32 } = require('node:path');
 const { promisify } = require('node:util');
 const { parseStatus } = require('./git-status');
-const { parseDiff } = require('./git-diff');
+const { parseDiff, selectDiffLines } = require('./git-diff');
 
 const run = promisify(execFile);
 const isWindows = process.platform === 'win32';
@@ -480,9 +481,11 @@ async function readDiff(repo, file, view, fingerprintOnly) {
   }
 
   try {
-    const { hunks, binary, fingerprint } = parseDiff(await git(repo, args, untracked), fingerprintOnly);
+    const diff = await git(repo, args, untracked);
+    const { hunks, binary, fingerprint } = parseDiff(diff, fingerprintOnly);
     if (fingerprintOnly) return { fingerprint };
-    if (hunks.length) return { hunks, fingerprint };
+    if (hunks.length) return { hunks, fingerprint, selectable: view === 'unstaged' && canCommitLines(file) &&
+      Buffer.from(diff.toString('utf8')).equals(diff) };
     if (binary) return { fingerprint, message: 'Archivo binario. Git no ofrece un diff de texto.' };
     return { fingerprint, message: untracked ? 'El archivo nuevo está vacío.' : 'Git no devolvió cambios de texto para este estado.' };
   } catch (error) {
@@ -628,6 +631,60 @@ async function discardChanges(worktree, file) {
 
 function canCommitFile(file) {
   return Boolean(file && !file.submodule && !file.unsupportedPath && !file.path.endsWith('/'));
+}
+
+function canCommitLines(file) {
+  return file && !file.conflict && !file.submodule && !file.unsupportedPath && !file.untracked &&
+    !file.indexStatus && file.worktreeStatus === 'M' && isSafeRepoRelativePath(file.path) &&
+    !(isWindows && /[:\\]/.test(file.path));
+}
+
+async function commitLines(worktree, { id, lines, fingerprint }, message) {
+  const changed = { error: 'El diff, el índice o la rama cambió. Recarga el diff y vuelve a seleccionar las líneas.' };
+  const current = await readWorktree(worktree);
+  if (current.error) return current;
+  if (!current.head || !current.branch || current.head !== worktree.head || current.branch !== worktree.branch) return changed;
+  const file = current.files.find((entry) => entry.id === id);
+  if (!canCommitLines(file) || current.files.some(({ conflict }) => conflict)) return changed;
+  const diff = await readDiff(current, file, 'unstaged');
+  if (!diff.selectable || diff.fingerprint !== fingerprint) return changed;
+
+  let localTemp;
+  try {
+    const entry = (await git(current, ['ls-tree', '-z', current.head, '--', file.path])).toString('utf8');
+    if (!/^100(?:644|755) blob /.test(entry)) return changed;
+    const blob = await git(current, ['cat-file', 'blob', `${current.head}:${file.path}`]);
+    const original = blob.toString('utf8');
+    if (!Buffer.from(original).equals(blob) || original.includes('\0')) return { error: 'Este archivo no admite commits por línea.' };
+    const content = selectDiffLines(original, diff.hunks, lines);
+    if (content === original) return { error: 'Las líneas elegidas no producen cambios en el archivo.' };
+
+    const temp = current.nativePath
+      ? await mkdtemp(join(tmpdir(), 'visorgit-lines-'))
+      : (await runInWsl(['mktemp', '-d', '/tmp/visorgit-lines-XXXXXXXX'])).toString().trim();
+    localTemp = current.nativePath ? temp : await desktopPath(temp);
+    const target = join(localTemp, ...file.path.split('/'));
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(target, content, { flag: 'wx' });
+
+    const gitDir = (await git(current, ['rev-parse', '--absolute-git-dir'])).toString('utf8').trimEnd();
+    const alternate = ['-C', temp, `--git-dir=${gitDir}`, `--work-tree=${temp}`, '-c', 'core.filemode=false'];
+    const rawHash = await git(current, [...alternate, 'hash-object', '--no-filters', '--', file.path]);
+    const filteredHash = await git(current, [...alternate, 'hash-object', `--path=${file.path}`, '--', file.path]);
+    if (!rawHash.equals(filteredHash)) return { error: 'Los filtros de Git cambian el contenido de este archivo. Inclúyelo completo.' };
+
+    const latest = await readWorktree(worktree);
+    const latestFile = latest.files?.find((candidate) => candidate.id === id);
+    if (latest.head !== current.head || latest.branch !== current.branch || !canCommitLines(latestFile) ||
+        (await readDiff(latest, latestFile, 'unstaged', true)).fingerprint !== fingerprint) return changed;
+    // Git commits the temporary copy and updates only this path in the real index.
+    await git(current, [...alternate, 'commit', '--only', '-m', message, '--', file.path]);
+    return { branch: current.branch };
+  } catch {
+    return { error: 'No se pudo confirmar el commit por líneas. Revisa el estado de Git antes de reintentar.' };
+  } finally {
+    if (localTemp) await rm(localTemp, { recursive: true, force: true }).catch(() => {});
+  }
 }
 
 async function commitFiles(worktree, fileIds, message, confirmedConflictIds = []) {
@@ -782,6 +839,7 @@ module.exports = {
   discardChanges,
   canCommitFile,
   commitFiles,
+  commitLines,
   fetchBranch,
   fetchWorktree,
   fetchAndPullWorktree,

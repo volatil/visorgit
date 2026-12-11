@@ -8,6 +8,7 @@ const diffPanel = document.querySelector('#diff-panel');
 const diffMessage = document.querySelector('#diff-message');
 const diffContent = document.querySelector('#diff-content');
 const diffLines = document.querySelector('#diff-lines');
+const diffLineSelection = document.querySelector('#diff-line-selection');
 
 const viewLabels = {
   staged: 'Preparado',
@@ -27,11 +28,30 @@ function resetDiff() {
   details.hidden = true;
   diffSelection?.button.setAttribute('aria-pressed', 'false');
   diffSelection = undefined;
+  diffLineSelection.hidden = true;
   showDiffNotice();
   diffPath.textContent = '';
   diffTabs.replaceChildren();
   diffLines.replaceChildren();
   diffPanel.removeAttribute('aria-busy');
+}
+
+function partialCommitSelection() {
+  if (!diffSelection?.lines?.size) return null;
+  return {
+    path: diffSelection.worktreePath,
+    id: diffSelection.file.id,
+    fingerprint: diffSelection.fingerprint,
+    lines: [...diffSelection.lines],
+  };
+}
+
+function updateDiffLineSelection() {
+  diffLineSelection.hidden = !diffSelection?.lines;
+  const count = diffSelection?.lines?.size ?? 0;
+  diffLineSelection.textContent = count
+    ? `Líneas para el commit: ${count}. Este commit incluye solo estas líneas.`
+    : 'Marca las líneas que quieres incluir en el commit.';
 }
 
 function renderDiffLine(line) {
@@ -41,6 +61,30 @@ function renderDiffLine(line) {
     const cell = row.insertCell();
     cell.className = 'line-number';
     cell.textContent = number ?? '';
+  }
+  if (diffSelection?.lines && line.kind !== 'context') {
+    const id = line.kind === 'added' ? '+' + line.after : '-' + line.before;
+    const cell = row.cells[line.kind === 'added' ? 1 : 0];
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'diff-line-toggle';
+    button.textContent = line.after ?? line.before;
+    button.setAttribute('aria-label', `Incluir línea ${button.textContent} ${line.kind === 'added' ? 'agregada' : 'eliminada'}`);
+    button.setAttribute('aria-pressed', 'false');
+    button.addEventListener('click', () => {
+      if (diffSelection.lines.has(id)) diffSelection.lines.delete(id);
+      else diffSelection.lines.add(id);
+      const selected = diffSelection.lines.has(id);
+      button.setAttribute('aria-pressed', String(selected));
+      row.classList.toggle('diff-line-selected', selected);
+      updateGitButtons();
+    });
+    const tick = document.createElement('span');
+    tick.className = 'diff-line-tick';
+    tick.textContent = '✓';
+    tick.setAttribute('aria-hidden', 'true');
+    cell.replaceChildren(button);
+    row.cells[0].prepend(tick);
   }
 
   const cell = row.insertCell();
@@ -71,12 +115,14 @@ function renderDiffLine(line) {
 }
 
 function renderDiff(result) {
+  if (diffSelection) diffSelection.lines = result.selectable ? new Set() : null;
   diffMessage.textContent = result.error ?? result.message ?? '';
   diffMessage.classList.toggle('error', Boolean(result.error));
   diffMessage.hidden = !diffMessage.textContent;
   diffContent.hidden = !result.hunks;
   if (!result.hunks) {
     diffLines.replaceChildren();
+    updateGitButtons();
     return;
   }
 
@@ -91,6 +137,7 @@ function renderDiff(result) {
     for (const line of hunk.lines) rows.append(renderDiffLine(line));
   }
   diffLines.replaceChildren(rows);
+  updateGitButtons();
 }
 
 async function requestDiff(worktreePath, file, view, fingerprintOnly = false) {

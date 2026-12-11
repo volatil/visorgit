@@ -32,8 +32,8 @@ test('muestra cada edición debajo de su línea anterior y resalta los caractere
 test('numera los archivos nuevos desde 1 y conserva espacios y la falta de salto final', () => {
   const { hunks } = parse('@@ -0,0 +1,2 @@', '+  café', '+última', '\\ No newline at end of file');
   assert.deepEqual(hunks[0].lines, [
-    { kind: 'added', after: 1, text: '  café' },
-    { kind: 'added', after: 2, text: 'última', noNewline: true },
+    { kind: 'added', after: 1, anchor: 0, text: '  café' },
+    { kind: 'added', after: 2, anchor: 0, text: 'última', noNewline: true },
   ]);
 });
 

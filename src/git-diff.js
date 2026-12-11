@@ -63,7 +63,7 @@ function parseDiff(stdout, fingerprintOnly = false) {
     const prefix = record[0];
     const text = record.slice(1);
     if (prefix === '-') hunk.lines.push({ kind: 'removed', before: before++, text });
-    else if (prefix === '+') hunk.lines.push({ kind: 'added', after: after++, text });
+    else if (prefix === '+') hunk.lines.push({ kind: 'added', after: after++, anchor: Math.max(0, before - 1), text });
     else if (prefix === ' ' || record === '') hunk.lines.push({ kind: 'context', before: before++, after: after++, text });
     else if (prefix === '\\' && hunk.lines.length) hunk.lines.at(-1).noNewline = true;
   }
@@ -74,4 +74,38 @@ function parseDiff(stdout, fingerprintOnly = false) {
   return { hunks, binary, fingerprint };
 }
 
-module.exports = { parseDiff };
+function changedLineId(line) {
+  return line.kind === 'added' ? '+' + line.after : '-' + line.before;
+}
+
+function selectDiffLines(base, hunks, selected) {
+  const lines = base.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  const edits = hunks.flatMap(({ lines }) => lines).filter((line) => line.kind !== 'context');
+  const ids = new Set(selected);
+  const chosen = edits.filter((line) => ids.has(changedLineId(line)));
+  if (chosen.length !== ids.size) throw new Error('La selección de líneas cambió.');
+  const removed = new Set();
+  const additions = new Map();
+  for (const line of chosen) {
+    if (line.kind === 'removed') {
+      if (lines[line.before - 1] !== line.text + (line.noNewline ? '' : '\n')) {
+        throw new Error('El contenido original cambió.');
+      }
+      removed.add(line.before);
+    } else {
+      if (line.anchor < 0 || line.anchor > lines.length) throw new Error('El contenido original cambió.');
+      if (!additions.has(line.anchor)) additions.set(line.anchor, []);
+      additions.get(line.anchor).push(line);
+    }
+  }
+  const result = [];
+  for (let position = 0; position <= lines.length; position += 1) {
+    if (position > 0 && !removed.has(position)) result.push(lines[position - 1]);
+    for (const line of (additions.get(position) ?? []).sort((a, b) => a.after - b.after)) {
+      result.push(line.text + (line.noNewline ? '' : '\n'));
+    }
+  }
+  return result.map((line, index) => index < result.length - 1 && !line.endsWith('\n') ? line + '\n' : line).join('');
+}
+
+module.exports = { parseDiff, selectDiffLines };

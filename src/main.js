@@ -3,7 +3,7 @@ const { mkdirSync, writeFileSync } = require('node:fs');
 const { readFile, stat } = require('node:fs/promises');
 const { join, posix } = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { openWorktree, readDiff, canDiscard, discardChanges, commitFiles, fetchBranch, fetchAndPullWorktree, pushBranch, revertPendingCommit, absoluteFilePath, openInCode, desktopPath } = require('./worktree');
+const { openWorktree, readDiff, canDiscard, discardChanges, commitFiles, commitLines, fetchBranch, fetchAndPullWorktree, pushBranch, revertPendingCommit, absoluteFilePath, openInCode, desktopPath } = require('./worktree');
 const {
   addSavedWorktree,
   findSavedWorktreeGroup,
@@ -354,6 +354,18 @@ app.whenReady().then(async () => {
     if (!Array.isArray(selections) || !selections.length ||
         typeof message !== 'string' || !message.trim() || message.length > 500 || message.includes('\0')) {
       return { error: 'Selecciona archivos y escribe un mensaje para el commit.' };
+    }
+
+    if (selections.some((selection) => selection?.lines !== undefined)) {
+      const [selection] = selections;
+      const worktree = activeWorktrees.get(selection?.path);
+      if (selections.length !== 1 || !worktree || typeof selection.id !== 'string' ||
+          !Array.isArray(selection.lines) || !selection.lines.length ||
+          selection.lines.some((line) => typeof line !== 'string' || !/^[+-]\d+$/.test(line)) ||
+          typeof selection.fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(selection.fingerprint)) {
+        return { error: 'Selecciona líneas de un solo archivo y vuelve a intentarlo.' };
+      }
+      return writeWorktrees([worktree], (active) => commitLines(active, selection, message.trim()));
     }
 
     const worktrees = new Map();

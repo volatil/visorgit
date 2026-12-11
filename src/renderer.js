@@ -655,10 +655,27 @@ function incomingDescription(behind) {
 
 function updateGitButtons() {
   const checkboxes = [...files.querySelectorAll('.commit-file')];
-  for (const checkbox of checkboxes) checkbox.disabled = writing;
-  checkedFiles = new Set(checkboxes.filter(({ checked }) => checked).map(({ dataset }) => fileSelectionKey(dataset.path, dataset.id)));
   const busy = writing || opening || manualFetch;
-  const selected = checkedFiles.size;
+  const partial = partialCommitSelection();
+  const lineButtons = diffLines.querySelectorAll('.diff-line-toggle');
+  for (const button of lineButtons) button.disabled = busy;
+  for (const checkbox of checkboxes) {
+    checkbox.disabled = writing;
+    const matches = partial && partial.path === checkbox.dataset.path && partial.id === checkbox.dataset.id;
+    if (matches) {
+      checkbox.dataset.lineSelection = '';
+      checkbox.checked = partial.lines.length === lineButtons.length;
+      checkbox.indeterminate = !checkbox.checked;
+    } else if ('lineSelection' in checkbox.dataset) {
+      delete checkbox.dataset.lineSelection;
+      checkbox.checked = false;
+      checkbox.indeterminate = false;
+    }
+  }
+  checkedFiles = new Set(checkboxes.filter((checkbox) => checkbox.checked && !('lineSelection' in checkbox.dataset))
+    .map(({ dataset }) => fileSelectionKey(dataset.path, dataset.id)));
+  updateDiffLineSelection();
+  const selected = partial ? 1 : checkedFiles.size;
   const members = activeView?.members ?? [];
   const total = members.reduce((sum, member) => sum + (member.files?.length ?? 0), 0);
   const incoming = members.reduce((sum, member) => sum + (member.push?.behind ?? 0), 0);
@@ -667,12 +684,12 @@ function updateGitButtons() {
   changesGroup.textContent = isGroup ? `Cambios del grupo: ${activeView.groupName}` : '';
   selectAllFiles.hidden = !activeView;
   selectAllFiles.disabled = busy || !checkboxes.length;
-  selectAllFiles.checked = checkboxes.length > 0 && selected === checkboxes.length;
+  selectAllFiles.checked = !partial && checkboxes.length > 0 && selected === checkboxes.length;
   selectAllFiles.indeterminate = selected > 0 && !selectAllFiles.checked;
   fileSelectionLabel.textContent = activeView
     ? `${total} ${total === 1 ? 'archivo modificado' : 'archivos modificados'}${selected ? ` (${selected}/${total} seleccionados)` : ''}`
     : 'Archivos con cambios';
-  commitButton.disabled = busy || !checkedFiles.size || !commitMessage.value.trim();
+  commitButton.disabled = busy || (!partial && !checkedFiles.size) || !commitMessage.value.trim();
   pushButton.disabled = busy || !pendingBranches().length;
   fetchButton.disabled = busy || checkingRemote || !members.length;
   fetchCount.hidden = !incoming;
@@ -730,7 +747,23 @@ function operationResult(result, success) {
   return { state: failed ? 'error' : 'success', message: lines.join('\n\n') };
 }
 
-files.addEventListener('change', updateGitButtons);
+function clearLineSelectionFor(checkboxes) {
+  for (const checkbox of checkboxes) {
+    if (!('lineSelection' in checkbox.dataset)) continue;
+    delete checkbox.dataset.lineSelection;
+    checkbox.indeterminate = false;
+    diffSelection?.lines?.clear();
+    for (const button of diffLines.querySelectorAll('.diff-line-toggle[aria-pressed="true"]')) {
+      button.setAttribute('aria-pressed', 'false');
+      button.closest('tr').classList.remove('diff-line-selected');
+    }
+  }
+}
+
+files.addEventListener('change', (event) => {
+  if (event.target.matches('.commit-file')) clearLineSelectionFor([event.target]);
+  updateGitButtons();
+});
 files.addEventListener('keydown', (event) => {
   if (event.key !== ' ' || event.altKey || event.ctrlKey || event.metaKey) return;
   const button = event.target.closest('.file-select');
@@ -749,6 +782,7 @@ files.addEventListener('keydown', (event) => {
     .map((selectedButton) => selectedButton.closest('.file-row')?.querySelector('.commit-file'))
     .filter(Boolean);
   fileSelection.toggleCommitCheckboxes(checkboxes);
+  clearLineSelectionFor(checkboxes.filter((checkbox) => !checkbox.disabled));
   updateGitButtons();
 });
 document.addEventListener('keydown', (event) => {
@@ -770,7 +804,9 @@ document.addEventListener('keydown', (event) => {
   });
 });
 selectAllFiles.addEventListener('change', () => {
-  for (const checkbox of files.querySelectorAll('.commit-file:enabled')) checkbox.checked = selectAllFiles.checked;
+  const checkboxes = files.querySelectorAll('.commit-file:enabled');
+  clearLineSelectionFor(checkboxes);
+  for (const checkbox of checkboxes) checkbox.checked = selectAllFiles.checked;
   updateGitButtons();
 });
 commitMessage.addEventListener('input', updateGitButtons);
@@ -807,7 +843,7 @@ async function checkRemote(manual = false) {
 fetchButton.addEventListener('click', () => void checkRemote(true));
 setInterval(() => void checkRemote(), 120_000);
 
-async function runGitOperation(button, { working, failure, success, run, clearMessage = false }) {
+async function runGitOperation(button, { working, failure, success, run, clearMessage = false, afterSuccess }) {
   writing = true;
   commitMessage.readOnly = true;
   updateSavedWorktreeButtons();
@@ -825,6 +861,7 @@ async function runGitOperation(button, { working, failure, success, run, clearMe
     commitMessage.readOnly = false;
     showButtonFeedback(button, feedback.state, feedback.message);
     finishWorktreeOpen();
+    if (feedback.state === 'success' && !feedback.cancelled) afterSuccess?.();
   }
 }
 
@@ -832,7 +869,8 @@ commitForm.addEventListener('submit', (event) => {
   event.preventDefault();
   if (commitButton.disabled) return;
   const message = commitMessage.value.trim();
-  const selections = [...files.querySelectorAll('.commit-file:checked')].map(({ dataset }) => ({
+  const partial = partialCommitSelection();
+  const selections = partial ? [partial] : [...files.querySelectorAll('.commit-file:checked')].map(({ dataset }) => ({
     path: dataset.path,
     id: dataset.id,
   }));
@@ -842,6 +880,11 @@ commitForm.addEventListener('submit', (event) => {
     success: ({ branch }) => `Commit creado en ${branch}.`,
     run: () => window.visorgit.commitFiles(selections, message),
     clearMessage: true,
+    afterSuccess: () => {
+      if (partial && diffSelection?.worktreePath === partial.path && diffSelection.file.id === partial.id) {
+        loadDiff(diffSelection.file.views[0]);
+      }
+    },
   });
 });
 

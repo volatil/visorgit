@@ -549,6 +549,30 @@ button.revert-pending:enabled:hover { border-color: #70404a; background: #48252c
 }
 
 .line-number:nth-child(2) { left: var(--gutter-width); }
+.diff-line-selection { margin: 6px 0 0; color: var(--muted); font-size: 12px; }
+.diff-line-tick {
+  visibility: hidden;
+  position: absolute;
+  left: 5px;
+  color: #d7ecff;
+}
+.diff-line-selected .diff-line-tick { visibility: visible; }
+.diff-line-toggle {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: right;
+}
+.diff-line-toggle:enabled:hover { background: #28435d; }
+.diff-line-toggle:disabled { background: transparent; }
+.diff-line-toggle:focus-visible { outline-offset: -2px; }
+.diff-line-selected .line-number { background: #254a79; color: var(--text); }
 .line-source { padding: 0 12px 0 0; background: var(--line, #11161d); white-space: pre; tab-size: 4; }
 .line-source code { font: inherit; }
 .line-sign { display: inline-block; width: 3ch; text-align: center; color: var(--sign, var(--muted)); user-select: none; }
