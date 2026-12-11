@@ -14,7 +14,7 @@ const {
 } = require('./saved-worktrees');
 
 const page = 'visorgit://app/index.html';
-const assets = new Map(['index.html', 'renderer.js', 'diff-view.js', 'file-selection.js', 'keyboard-shortcuts.js', 'styles.css'].map((name) => [
+const assets = new Map(['index.html', 'renderer.js', 'diff-view.js', 'file-selection.js', 'keyboard-shortcuts.js', 'saved-repo-labels.js', 'styles.css'].map((name) => [
   `visorgit://app/${name}`,
   pathToFileURL(join(__dirname, name)).href,
 ]));

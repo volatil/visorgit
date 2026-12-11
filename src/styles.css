@@ -127,7 +127,7 @@ form { max-width: 800px; }
   left: 0;
   display: flex;
   flex-direction: column;
-  width: min(520px, calc(100vw - 36px));
+  width: min(520px, calc(100vw - 36px), max(260px, 100%));
   max-height: min(65dvh, 560px);
   overflow: hidden;
   border: 1px solid var(--border);
@@ -150,21 +150,22 @@ form { max-width: 800px; }
   padding: 0 5px 5px;
   list-style: none;
 }
-.saved-repo-group-heading {
-  padding: 8px 8px 4px;
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 600;
-}
 .saved-repo-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
   min-height: 32px;
   padding: 6px 8px;
   border-radius: 4px;
   color: var(--text);
-  font: 11px/1.4 var(--mono);
+  font: 12px/1.4 var(--mono);
   overflow-wrap: anywhere;
   cursor: pointer;
 }
+.saved-repo-member { padding-inline-start: 24px; }
+.saved-repo-name { min-width: 0; }
+.saved-repo-count { flex: none; color: var(--muted); font: 11px 'Segoe UI', sans-serif; }
 .saved-repo-option:hover, .saved-repo-option[aria-selected='true'] { background: #28394f; }
 .saved-repo-option:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .saved-repo-empty { margin: 0; padding: 10px 12px 14px; color: var(--muted); font-size: 12px; }

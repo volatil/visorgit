@@ -83,6 +83,7 @@ let worktreeSession;
 let refreshQueue = Promise.resolve();
 let savedRepositoriesRevision = 0;
 let savedWorktrees = [];
+let savedRepoGroups = [];
 let activeView;
 let opening = false;
 let writing = false;
@@ -188,35 +189,26 @@ window.addEventListener('resize', () => {
 function renderSavedWorktrees(repositories, selectedPath = savedRepositories.value) {
   savedRepositoriesRevision += 1;
   savedWorktrees = repositories;
+  savedRepoGroups = window.VisorGitSavedRepoLabels.describeSavedRepositories(repositories);
   savedRepositories.replaceChildren();
   const placeholder = document.createElement('option');
   placeholder.value = '';
   placeholder.textContent = repositories.length ? 'Selecciona un repositorio guardado' : 'Todavía no hay repositorios guardados';
   savedRepositories.append(placeholder);
 
-  const groups = new Map();
-  for (const worktree of repositories) {
-    const name = worktree.path.split('/').filter(Boolean).at(-1) || worktree.path;
-    if (!groups.has(name)) groups.set(name, []);
-    groups.get(name).push(worktree);
-  }
-  for (const [name, worktrees] of groups) {
-    const group = document.createElement('optgroup');
-    group.label = name;
-    if (worktrees.length > 1) {
+  for (const { name, members, grouped } of savedRepoGroups) {
+    if (grouped) {
       const groupOption = document.createElement('option');
       groupOption.value = `group:${name}`;
-      groupOption.textContent = `${name} · ${worktrees.length} worktrees`;
-      group.append(groupOption);
+      groupOption.textContent = `${name} · ${members.length} worktrees`;
+      savedRepositories.append(groupOption);
     }
-    for (const worktree of worktrees) {
+    for (const { path, selectedLabel } of members) {
       const option = document.createElement('option');
-      option.value = worktree.path;
-      option.textContent = worktree.name || worktree.path;
-      option.title = worktree.path;
-      group.append(option);
+      option.value = path;
+      option.textContent = selectedLabel;
+      savedRepositories.append(option);
     }
-    savedRepositories.append(group);
   }
 
   savedRepositories.value = [...savedRepositories.options].some(({ value }) => value === selectedPath) ? selectedPath : '';
@@ -239,50 +231,45 @@ function syncSavedRepoPicker() {
 
 function renderSavedRepoOptions() {
   const query = normalizeSearchText(savedRepoSearch.value.trim());
-  const groups = new Map();
-  for (const worktree of savedWorktrees) {
-    const name = worktree.path.split('/').filter(Boolean).at(-1) || worktree.path;
-    if (!groups.has(name)) groups.set(name, []);
-    groups.get(name).push(worktree);
-  }
-
   savedRepoOptions.replaceChildren();
-  let resultCount = 0;
-  for (const [name, worktrees] of groups) {
-    const matching = worktrees.filter((worktree) => {
-      const searchable = normalizeSearchText(`${worktree.name || ''} ${worktree.path} ${name}`);
-      return !query || searchable.includes(query);
-    });
-    if (!matching.length) continue;
-
-    const heading = document.createElement('li');
-    heading.className = 'saved-repo-group-heading';
-    heading.textContent = name;
-    heading.setAttribute('role', 'presentation');
-    savedRepoOptions.append(heading);
-
-    const groupNameMatches = !query || normalizeSearchText(name).includes(query);
-    if (worktrees.length > 1 && groupNameMatches) {
-      appendSavedRepoOption(`group:${name}`, `${name} · ${worktrees.length} worktrees`, name);
-      resultCount += 1;
+  for (const { name, members, grouped } of savedRepoGroups) {
+    const groupMatches = !query || normalizeSearchText(name).includes(query);
+    const showGroup = grouped && groupMatches;
+    if (showGroup) {
+      appendSavedRepoOption(`group:${name}`, name, { count: `${members.length} worktrees` });
     }
-    for (const worktree of matching) {
-      appendSavedRepoOption(worktree.path, worktree.name || worktree.path, worktree.path);
-      resultCount += 1;
+    for (const member of members) {
+      if (!groupMatches && ![member.selectedLabel, member.path].some((value) => normalizeSearchText(value).includes(query))) continue;
+      appendSavedRepoOption(member.path, showGroup ? member.label : member.selectedLabel, {
+        title: member.path,
+        child: showGroup,
+        accessibleLabel: member.selectedLabel,
+      });
     }
   }
-  savedRepoEmpty.hidden = resultCount > 0;
+  savedRepoEmpty.hidden = savedRepoOptions.childElementCount > 0;
 }
 
-function appendSavedRepoOption(value, label, title) {
+function appendSavedRepoOption(value, label, { title, count, child = false, accessibleLabel }) {
   const item = document.createElement('li');
   item.className = 'saved-repo-option';
+  item.classList.toggle('saved-repo-member', child);
   item.setAttribute('role', 'option');
   item.setAttribute('aria-selected', String(savedRepositories.value === value));
   item.tabIndex = 0;
   item.dataset.savedRepoValue = value;
-  item.textContent = label;
-  item.title = title;
+  if (title) item.title = title;
+  if (accessibleLabel) item.setAttribute('aria-label', accessibleLabel);
+  const name = document.createElement('span');
+  name.className = 'saved-repo-name';
+  name.textContent = label;
+  item.append(name);
+  if (count) {
+    const total = document.createElement('span');
+    total.className = 'saved-repo-count';
+    total.textContent = count;
+    item.append(total);
+  }
   savedRepoOptions.append(item);
 }
 
