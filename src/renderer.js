@@ -758,6 +758,15 @@ document.addEventListener('keydown', (event) => {
     pushEnabled: !pushButton.disabled,
     onCommit: () => commitButton.click(),
     onPush: () => pushButton.click(),
+    onOpenProject: async () => {
+      const path = repositoryActionPath();
+      if (!path || opening || writing) return;
+      try {
+        await window.visorgit.runFileAction(path, null, 'open-code');
+      } catch {
+        showWorktreeError('No se pudo abrir el proyecto en Visual Studio Code.');
+      }
+    },
   });
 });
 selectAllFiles.addEventListener('change', () => {

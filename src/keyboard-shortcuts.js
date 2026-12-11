@@ -4,8 +4,15 @@ function handleKeyboardShortcut(event, {
   pushEnabled,
   onCommit,
   onPush,
+  onOpenProject,
 }) {
-  if (!event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return false;
+  if (!event.ctrlKey || event.altKey || event.metaKey) return false;
+  if (event.shiftKey) {
+    if (event.key?.toLowerCase() !== 'a') return false;
+    event.preventDefault();
+    if (!dialogOpen && !event.repeat) onOpenProject?.();
+    return true;
+  }
 
   const action = event.key === 'Enter'
     ? 'commit'
