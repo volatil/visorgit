@@ -1,11 +1,23 @@
 const branch = document.querySelector('#branch');
 const branchPicker = document.querySelector('#branch-picker');
+const { normalizeBranchName, normalizeBranchNameInput } = window.VisorGitBranchNames;
 const branchLabel = document.querySelector('#branch-label');
 const branchName = document.querySelector('#branch-name');
 const branchPopup = document.querySelector('#branch-popup');
 const branchSearch = document.querySelector('#branch-search');
+const createBranchButton = document.querySelector('#create-branch-button');
 const branchOptions = document.querySelector('#branch-options');
 const branchEmpty = document.querySelector('#branch-empty');
+const createBranchDialog = document.querySelector('#create-branch-dialog');
+const createBranchForm = document.querySelector('#create-branch-form');
+const createBranchName = document.querySelector('#create-branch-name');
+const createBranchBase = document.querySelector('#create-branch-base');
+const createBranchError = document.querySelector('#create-branch-error');
+const createBranchWorktreeWrap = document.querySelector('#create-branch-worktree-wrap');
+const createBranchWorktree = document.querySelector('#create-branch-worktree');
+const createBranchCancel = document.querySelector('#cancel-create-branch');
+const createBranchClose = document.querySelector('#close-create-branch');
+const createBranchSubmit = document.querySelector('#submit-create-branch');
 const branchRelativeTime = new Intl.RelativeTimeFormat('es', { numeric: 'always' });
 const stashDateTime = new Intl.DateTimeFormat('es', { dateStyle: 'medium', timeStyle: 'short' });
 const changesGroup = document.querySelector('#changes-group');
@@ -169,6 +181,7 @@ let stashFilesRevision = 0;
 let stashDiffRevision = 0;
 let branchEntries = [];
 let branchListRevision = 0;
+let createBranchBusy = false;
 let opening = false;
 let writing = false;
 let checkingRemote = false;
@@ -429,6 +442,25 @@ branchOptions.addEventListener('click', (event) => {
   if (button && !button.disabled) void switchBranchFromList(button);
 });
 branchSearch.addEventListener('input', renderBranchOptions);
+createBranchButton.addEventListener('click', openCreateBranchDialog);
+createBranchWorktree.addEventListener('change', renderCreateBranchBase);
+createBranchName.addEventListener('input', (event) => {
+  if (!event.isComposing) normalizeCreateBranchInput();
+});
+createBranchName.addEventListener('compositionend', normalizeCreateBranchInput);
+createBranchCancel.addEventListener('click', () => createBranchDialog.close('cancel'));
+createBranchClose.addEventListener('click', () => createBranchDialog.close('cancel'));
+createBranchDialog.addEventListener('cancel', (event) => {
+  if (createBranchBusy) event.preventDefault();
+});
+createBranchDialog.addEventListener('close', () => {
+  if (branchPopup.hidden) branch.focus();
+  else branchSearch.focus();
+});
+createBranchForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  void submitCreateBranch();
+});
 branchPicker.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || branchPopup.hidden) return;
   event.preventDefault();
@@ -776,6 +808,7 @@ function updateGitButtons() {
   const checkboxes = [...files.querySelectorAll('.commit-file')];
   const busy = writing || opening || manualFetch;
   branch.disabled = busy || checkingRemote;
+  updateCreateBranchButton();
   const partial = partialCommitSelection();
   const lineButtons = diffLines.querySelectorAll('.diff-line-toggle');
   for (const button of lineButtons) button.disabled = busy;
@@ -1439,10 +1472,151 @@ function closeBranchPicker(returnFocus = false) {
   if (returnFocus) branch.focus();
 }
 
+function availableBranchEntries() {
+  return Array.isArray(branchEntries)
+    ? branchEntries.filter(({ member, error }) => member && !error)
+    : [];
+}
+
+function updateCreateBranchButton() {
+  createBranchButton.disabled = writing || opening || checkingRemote || !Array.isArray(branchEntries) ||
+    !branchEntries.some(({ member, error }) => member && !error);
+}
+
+function selectedCreateBranchEntry() {
+  const entries = availableBranchEntries();
+  return entries.find(({ member }) => member.path === createBranchWorktree.value) ?? entries[0];
+}
+
+function normalizeCreateBranchInput() {
+  const original = createBranchName.value;
+  const result = normalizeBranchNameInput(
+    original,
+    createBranchName.selectionStart,
+    createBranchName.selectionEnd,
+    createBranchName.selectionDirection,
+  );
+  if (result.value !== original) {
+    createBranchName.value = result.value;
+    createBranchName.setSelectionRange(result.selectionStart, result.selectionEnd, result.selectionDirection);
+  }
+  renderCreateBranchBase();
+}
+
+function renderCreateBranchBase() {
+  const entry = selectedCreateBranchEntry();
+  const member = entry?.member;
+  if (!member) {
+    createBranchBase.textContent = 'No hay un worktree disponible para crear la rama.';
+    createBranchSubmit.disabled = true;
+    return;
+  }
+
+  if (!member.head) {
+    createBranchBase.textContent = 'Este repositorio todavía no tiene commits. Crea al menos un commit antes de crear una rama.';
+  } else if (member.branch) {
+    const isDefault = entry.branches?.some(({ name, kind, default: isDefaultBranch }) =>
+      name === member.branch && kind === 'local' && isDefaultBranch);
+    createBranchBase.textContent = `La nueva rama se basará en la rama actual (${member.branch}).${isDefault ? ` ${member.branch} es la rama predeterminada del repositorio.` : ''}`;
+  } else {
+    createBranchBase.textContent = `La nueva rama se basará en el commit actual (${member.head.slice(0, 7)}).`;
+  }
+
+  const normalizedName = normalizeBranchName(createBranchName.value);
+  createBranchSubmit.disabled = createBranchBusy || writing || opening || checkingRemote ||
+    !normalizedName || normalizedName !== createBranchName.value || !member.head;
+}
+
+function openCreateBranchDialog() {
+  if (createBranchButton.disabled || createBranchBusy || !activeView) return;
+  const entries = availableBranchEntries();
+  createBranchWorktree.replaceChildren();
+  for (const { member } of entries) {
+    const option = document.createElement('option');
+    option.value = member.path;
+    option.textContent = activeView.type === 'group'
+      ? `${member.name || member.path} · ${member.branch || 'HEAD separado'}`
+      : member.name || member.path;
+    createBranchWorktree.append(option);
+  }
+  createBranchWorktreeWrap.hidden = activeView.type !== 'group' || entries.length < 2;
+  createBranchName.value = '';
+  createBranchError.textContent = '';
+  createBranchError.hidden = true;
+  createBranchBusy = false;
+  renderCreateBranchBase();
+  createBranchDialog.returnValue = '';
+  createBranchDialog.showModal();
+  createBranchName.focus();
+}
+
+async function submitCreateBranch() {
+  if (createBranchSubmit.disabled || createBranchBusy || writing || opening) return;
+  const entry = selectedCreateBranchEntry();
+  const member = entry?.member;
+  if (!member?.head) return;
+  const session = worktreeSession;
+  const selection = {
+    path: member.path,
+    name: normalizeBranchName(createBranchName.value),
+    currentBranch: member.branch ?? null,
+    currentHead: member.head ?? null,
+    gitExe: member.gitExe ?? '',
+  };
+
+  createBranchBusy = true;
+  writing = true;
+  createBranchError.textContent = '';
+  createBranchError.hidden = true;
+  createBranchSubmit.textContent = 'Creando…';
+  createBranchName.disabled = true;
+  createBranchWorktree.disabled = true;
+  createBranchCancel.disabled = true;
+  createBranchClose.disabled = true;
+  updateSavedWorktreeButtons();
+  updateGitButtons();
+
+  try {
+    const result = await window.visorgit.createWorktreeBranch(selection);
+    if (session !== worktreeSession) return;
+    if (result.error) {
+      if (result.branchChanged) {
+        createBranchDialog.close('stale');
+        await refreshWorktree();
+        showWorktreeError(result.error);
+      } else {
+        createBranchError.textContent = result.error;
+        createBranchError.hidden = false;
+      }
+      return;
+    }
+
+    createBranchDialog.close('created');
+    closeBranchPicker();
+    await refreshWorktree();
+    if (session === worktreeSession) operationStatus.textContent = `Rama ${result.branch} creada y seleccionada.`;
+  } catch {
+    createBranchError.textContent = 'No se pudo crear la rama. Comprueba el nombre y vuelve a intentarlo.';
+    createBranchError.hidden = false;
+  } finally {
+    writing = false;
+    createBranchBusy = false;
+    createBranchSubmit.textContent = 'Crear rama';
+    createBranchName.disabled = false;
+    createBranchWorktree.disabled = false;
+    createBranchCancel.disabled = false;
+    createBranchClose.disabled = false;
+    updateSavedWorktreeButtons();
+    updateGitButtons();
+    if (createBranchDialog.open) renderCreateBranchBase();
+  }
+}
+
 async function openBranchPicker() {
   if (branchPicker.hidden || !activeView?.members.length || writing || opening || checkingRemote) return;
   branchSearch.value = '';
   branchEntries = null;
+  updateCreateBranchButton();
   branchOptions.replaceChildren();
   branchEmpty.dataset.state = 'loading';
   branchEmpty.textContent = 'Cargando ramas…';
@@ -1460,6 +1634,7 @@ async function openBranchPicker() {
       branchEntries = [];
       branchEmpty.dataset.state = 'error';
       branchEmpty.textContent = result.error;
+      updateCreateBranchButton();
       return;
     }
     branchEntries = result.results.map((item) => ({
@@ -1468,12 +1643,14 @@ async function openBranchPicker() {
       error: item.error,
     })).filter(({ member }) => member);
     renderBranchOptions();
+    updateCreateBranchButton();
   } catch {
     if (revision !== branchListRevision || branchPopup.hidden) return;
     branchEntries = [];
     branchEmpty.dataset.state = 'error';
     branchEmpty.textContent = 'No se pudieron leer las ramas del proyecto.';
     branchEmpty.hidden = false;
+    updateCreateBranchButton();
   }
 }
 

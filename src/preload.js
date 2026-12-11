@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('visorgit', {
   refreshWorktree: () => ipcRenderer.invoke('worktree:refresh'),
   readBranches: (paths) => ipcRenderer.invoke('worktree:branches', paths),
   switchWorktreeBranch: (selection) => ipcRenderer.invoke('worktree:switch-branch', selection),
+  createWorktreeBranch: (selection) => ipcRenderer.invoke('worktree:create-branch', selection),
   readStashFiles: (selection) => ipcRenderer.invoke('worktree:stash-files', selection),
   readStashDiff: (selection, path) => ipcRenderer.invoke('worktree:stash-diff', selection, path),
   restoreStash: (selection) => ipcRenderer.invoke('worktree:stash-restore', selection),

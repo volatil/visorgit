@@ -4,7 +4,7 @@ const { readFile, stat } = require('node:fs/promises');
 const { join, posix } = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { createAvatarLoader } = require('./github-avatar');
-const { openWorktree, readBranches, switchWorktreeBranch, readBranchChangeStashFiles, readBranchChangeStashDiff, restoreBranchChangeStash, discardBranchChangeStash, readDiff, readHistory, readCommitHistory, readHistoryCommitInfo, canDiscard, discardChanges, commitFiles, commitLines, fetchBranch, fetchAndPullWorktree, pushBranch, revertPendingCommit, revertHistoryCommit, absoluteFilePath, openInCode, desktopPath } = require('./worktree');
+const { openWorktree, readBranches, switchWorktreeBranch, createWorktreeBranch, readBranchChangeStashFiles, readBranchChangeStashDiff, restoreBranchChangeStash, discardBranchChangeStash, readDiff, readHistory, readCommitHistory, readHistoryCommitInfo, canDiscard, discardChanges, commitFiles, commitLines, fetchBranch, fetchAndPullWorktree, pushBranch, revertPendingCommit, revertHistoryCommit, absoluteFilePath, openInCode, desktopPath } = require('./worktree');
 const {
   addSavedWorktree,
   findSavedWorktreeGroup,
@@ -16,7 +16,7 @@ const {
 } = require('./saved-worktrees');
 
 const page = 'visorgit://app/index.html';
-const assets = new Map(['index.html', 'renderer.js', 'diff-view.js', 'history-view.js', 'file-selection.js', 'keyboard-shortcuts.js', 'saved-repo-labels.js', 'styles.css'].map((name) => [
+const assets = new Map(['index.html', 'renderer.js', 'diff-view.js', 'history-view.js', 'file-selection.js', 'keyboard-shortcuts.js', 'saved-repo-labels.js', 'branch-name.js', 'styles.css'].map((name) => [
   `visorgit://app/${name}`,
   pathToFileURL(join(__dirname, name)).href,
 ]));
@@ -316,6 +316,38 @@ app.whenReady().then(async () => {
       activeWorktrees.set(selection.path, { ...result, name: worktree.name ?? null });
       const { path, branch, warning, conflicts, stash } = result;
       return { path, branch, warning, conflicts, stash };
+    } finally {
+      writing = false;
+    }
+  });
+
+  ipcMain.handle('worktree:create-branch', async (event, selection) => {
+    if (!isAppWindow(event) || !selection || typeof selection.path !== 'string' ||
+        typeof selection.name !== 'string' || !selection.name.trim() || selection.name.length > 1024 ||
+        (selection.currentBranch !== null && typeof selection.currentBranch !== 'string') ||
+        (selection.currentHead !== null && (typeof selection.currentHead !== 'string' ||
+          !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(selection.currentHead))) || typeof selection.gitExe !== 'string') {
+      return { error: 'No se pudo crear la rama.' };
+    }
+    if (writing || discarding || fetching) return { error: 'Espera a que termine la operación en curso.' };
+    const worktree = activeWorktrees.get(selection.path);
+    if (!worktree) return { error: 'El worktree seleccionado ya no está disponible.' };
+    const active = activeSelection;
+
+    writing = true;
+    try {
+      const result = await createWorktreeBranch(worktree, selection);
+      if (activeSelection !== active || !activeWorktrees.has(selection.path)) {
+        return { error: 'El repositorio activo cambió. Vuelve a seleccionarlo e inténtalo otra vez.' };
+      }
+      if (result.branchChanged) {
+        const refreshed = await openWorktree(selection.path);
+        if (!refreshed.error) activeWorktrees.set(selection.path, { ...refreshed, name: worktree.name ?? null });
+        return { error: result.error, branchChanged: true };
+      }
+      if (result.error) return result;
+      activeWorktrees.set(selection.path, { ...result, name: worktree.name ?? null });
+      return { path: result.path, branch: result.branch };
     } finally {
       writing = false;
     }

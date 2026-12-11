@@ -11,6 +11,7 @@
   <script src="file-selection.js" defer></script>
   <script src="keyboard-shortcuts.js" defer></script>
   <script src="saved-repo-labels.js" defer></script>
+  <script src="branch-name.js" defer></script>
   <script src="renderer.js" defer></script>
 </head>
 <body>
@@ -46,6 +47,29 @@
         <button id="cancel-branch-switch" class="secondary-button" type="button">Cancelar</button>
         <button id="confirm-branch-switch" type="submit">Cambiar de rama</button>
       </div>
+    </form>
+  </dialog>
+
+  <dialog id="create-branch-dialog" class="rename-dialog create-branch-dialog" aria-labelledby="create-branch-title" aria-describedby="create-branch-base">
+    <form id="create-branch-form">
+      <header class="create-branch-header">
+        <h2 id="create-branch-title">Crear rama</h2>
+        <button id="close-create-branch" class="dialog-close" type="button" aria-label="Cerrar">×</button>
+      </header>
+      <div class="create-branch-body">
+        <label for="create-branch-name">Nombre</label>
+        <input id="create-branch-name" name="name" type="text" maxlength="1024" autocomplete="off" spellcheck="false" required>
+        <div id="create-branch-worktree-wrap" class="create-branch-worktree-wrap" hidden>
+          <label for="create-branch-worktree">Worktree</label>
+          <select id="create-branch-worktree" aria-label="Worktree desde el que crear la rama"></select>
+        </div>
+        <p id="create-branch-base" class="create-branch-base"></p>
+        <p id="create-branch-error" class="create-branch-error" role="alert" hidden></p>
+      </div>
+      <footer class="create-branch-actions">
+        <button id="cancel-create-branch" class="secondary-button" type="button">Cancelar</button>
+        <button id="submit-create-branch" type="submit" disabled>Crear rama</button>
+      </footer>
     </form>
   </dialog>
 
@@ -143,7 +167,10 @@
             <span class="branch-chevron" aria-hidden="true"></span>
           </button>
           <div id="branch-popup" class="branch-popup" role="region" aria-label="Lista de ramas" hidden>
-            <input id="branch-search" class="branch-search" type="search" placeholder="Buscar ramas..." aria-label="Buscar ramas del proyecto" autocomplete="off" spellcheck="false">
+            <div class="branch-search-row">
+              <input id="branch-search" class="branch-search" type="search" placeholder="Buscar ramas..." aria-label="Buscar ramas del proyecto" autocomplete="off" spellcheck="false">
+              <button id="create-branch-button" class="branch-create-button" type="button">Crear rama</button>
+            </div>
             <ul id="branch-options" class="branch-options" aria-label="Ramas del proyecto"></ul>
             <p id="branch-empty" class="branch-empty" hidden></p>
           </div>

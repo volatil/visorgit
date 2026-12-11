@@ -6,6 +6,7 @@ const { dirname, join, posix, win32 } = require('node:path');
 const { promisify } = require('node:util');
 const { parseStatus } = require('./git-status');
 const { parseDiff, selectDiffLines } = require('./git-diff');
+const { normalizeBranchName } = require('./branch-name');
 
 const run = promisify(execFile);
 const isWindows = process.platform === 'win32';
@@ -747,6 +748,50 @@ async function switchWorktreeBranch(repo, selection) {
   return switched;
 }
 
+async function createWorktreeBranch(repo, selection) {
+  const current = await openWorktree(repo.path);
+  if (current.error) return current;
+  if (current.branch !== selection.currentBranch || current.head !== selection.currentHead ||
+      (current.gitExe ?? '') !== selection.gitExe || current.branch !== repo.branch || current.head !== repo.head ||
+      (current.gitExe ?? '') !== (repo.gitExe ?? '')) {
+    return { error: 'La rama o el último commit cambió. Actualiza el repositorio e inténtalo de nuevo.' };
+  }
+  if (!current.head) return { error: 'Crea al menos un commit antes de crear una rama.' };
+
+  const name = normalizeBranchName(selection.name);
+  if (!name) return { error: 'Escribe un nombre de rama con caracteres válidos.' };
+
+  let validatedName;
+  try {
+    validatedName = (await git(current, ['check-ref-format', '--branch', name], true)).toString('utf8').trim();
+  } catch {
+    return { error: 'El nombre de la rama no es válido.' };
+  }
+  if (validatedName !== name) return { error: 'El nombre de la rama no es válido.' };
+
+  const available = await readBranches(current);
+  if (available.error) return available;
+  if (available.branches.some(({ name: branchName, kind }) => kind === 'local' && branchName === name)) {
+    return { error: 'Ya existe una rama local con ese nombre.' };
+  }
+
+  try {
+    await git(current, ['switch', '--no-track', '--no-guess', '--create', name]);
+  } catch (error) {
+    return {
+      error: error.killed
+        ? 'Git tardó demasiado en crear la rama.'
+        : 'Git no pudo crear la rama. Comprueba el nombre y vuelve a intentarlo.',
+    };
+  }
+
+  const created = await openWorktree(current.path);
+  if (created.error) {
+    return { error: 'La rama se creó, pero no se pudo volver a leer el worktree.', branchChanged: true };
+  }
+  return created;
+}
+
 async function readDiff(repo, file, view, fingerprintOnly) {
   if (!file?.views.includes(view)) return { error: 'El estado seleccionado ya no está disponible.' };
   if (file.unsupportedPath) return { error: 'La ruta del archivo no se puede representar en UTF-8.' };
@@ -1239,6 +1284,7 @@ module.exports = {
   openWorktree,
   readBranches,
   switchWorktreeBranch,
+  createWorktreeBranch,
   readBranchChangeStashFiles,
   readBranchChangeStashDiff,
   restoreBranchChangeStash,
