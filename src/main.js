@@ -36,6 +36,7 @@ app.whenReady().then(async () => {
     minWidth: 560,
     minHeight: 410,
     backgroundColor: '#11161d',
+    icon: join(__dirname, 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
     webPreferences: {
       preload: join(__dirname, 'preload.js'),
       contextIsolation: true,
