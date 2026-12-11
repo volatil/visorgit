@@ -76,13 +76,13 @@ Busca **Visor Git** en el menú de aplicaciones y fíjalo a la barra de tareas o
 
 ## Fijar Visor Git en la barra de tareas de Windows
 
-Puedes anclarlo a la **barra de tareas de Windows** con un acceso directo que ejecute `npm start` en WSL.
+Puedes anclarlo a la **barra de tareas de Windows** con un acceso directo que ejecute `npm start` en WSL sin mostrar una terminal.
 
 1. En el escritorio, haz clic derecho y selecciona **Nuevo → Acceso directo**.
-2. En **Ubicación del elemento**, pega esto. Si guardaste el proyecto en otra carpeta, ajusta la ruta que sigue a `--cd`.
+2. En **Ubicación del elemento**, pega esto y ajusta la ruta del script si guardaste el proyecto en otra carpeta.
 
    ```plaintext
-   %SystemRoot%\System32\cmd.exe /c wsl.exe --cd /mnt/c/Users/paulo/Proyectos/visorgit/ bash -ic "npm start"
+   %SystemRoot%\System32\wscript.exe //nologo "C:\Users\paulo\Proyectos\visorgit\scripts\abrir-visorgit.vbs"
    ```
 
 3. Ponle **Visor Git** como nombre.
