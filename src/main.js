@@ -4,7 +4,7 @@ const { readFile, stat } = require('node:fs/promises');
 const { join, posix } = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { createAvatarLoader } = require('./github-avatar');
-const { openWorktree, readDiff, readHistory, readCommitHistory, readHistoryCommitInfo, canDiscard, discardChanges, commitFiles, commitLines, fetchBranch, fetchAndPullWorktree, pushBranch, revertPendingCommit, revertHistoryCommit, absoluteFilePath, openInCode, desktopPath } = require('./worktree');
+const { openWorktree, readBranches, readDiff, readHistory, readCommitHistory, readHistoryCommitInfo, canDiscard, discardChanges, commitFiles, commitLines, fetchBranch, fetchAndPullWorktree, pushBranch, revertPendingCommit, revertHistoryCommit, absoluteFilePath, openInCode, desktopPath } = require('./worktree');
 const {
   addSavedWorktree,
   findSavedWorktreeGroup,
@@ -261,6 +261,20 @@ app.whenReady().then(async () => {
       activeWorktrees = new Map([[path, { ...result, name }]]);
     }
     return result;
+  });
+
+  ipcMain.handle('worktree:branches', async (event, paths) => {
+    if (!isAppWindow(event) || !Array.isArray(paths) || paths.length < 1 || paths.length > 100 ||
+        paths.some((path) => typeof path !== 'string') || new Set(paths).size !== paths.length) {
+      return { error: 'No se pudo leer la lista de ramas del proyecto.' };
+    }
+    const worktrees = paths.map((path) => activeWorktrees.get(path));
+    if (worktrees.some((worktree) => !worktree)) return { error: 'El worktree ya no está disponible.' };
+    const results = await Promise.all(worktrees.map(async (worktree) => ({
+      path: worktree.path,
+      ...await readBranches(worktree),
+    })));
+    return { results };
   });
 
   ipcMain.handle('worktree:diff', (event, path, fileId, view, fingerprintOnly) => {

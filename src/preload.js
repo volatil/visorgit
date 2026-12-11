@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('visorgit', {
   renameSavedWorktree: (path, name) => ipcRenderer.invoke('worktree:rename-saved', path, name),
   onWorktreeSaved: (refresh) => { ipcRenderer.on('worktree:saved', (_event, repositories) => refresh(repositories)); },
   refreshWorktree: () => ipcRenderer.invoke('worktree:refresh'),
+  readBranches: (paths) => ipcRenderer.invoke('worktree:branches', paths),
   readDiff: (path, fileId, view, fingerprintOnly = false) => ipcRenderer.invoke('worktree:diff', path, fileId, view, fingerprintOnly),
   readHistory: (path, offset) => ipcRenderer.invoke('history:list', path, offset),
   readCommitHistory: (path, hash, file) => ipcRenderer.invoke('history:commit', path, hash, file),

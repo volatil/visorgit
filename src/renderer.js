@@ -1,6 +1,12 @@
 const branch = document.querySelector('#branch');
+const branchPicker = document.querySelector('#branch-picker');
 const branchLabel = document.querySelector('#branch-label');
 const branchName = document.querySelector('#branch-name');
+const branchPopup = document.querySelector('#branch-popup');
+const branchSearch = document.querySelector('#branch-search');
+const branchOptions = document.querySelector('#branch-options');
+const branchEmpty = document.querySelector('#branch-empty');
+const branchRelativeTime = new Intl.RelativeTimeFormat('es', { numeric: 'always' });
 const changesGroup = document.querySelector('#changes-group');
 const selectAllFiles = document.querySelector('#select-all-files');
 const fileSelectionLabel = document.querySelector('#file-selection-label');
@@ -87,6 +93,8 @@ let savedRepositoriesRevision = 0;
 let savedWorktrees = [];
 let savedRepoGroups = [];
 let activeView;
+let branchEntries = [];
+let branchListRevision = 0;
 let opening = false;
 let writing = false;
 let checkingRemote = false;
@@ -333,6 +341,21 @@ savedRepoTrigger.addEventListener('keydown', (event) => {
   event.preventDefault();
   openSavedRepoPicker();
 });
+branch.addEventListener('click', () => {
+  if (branchPopup.hidden) void openBranchPicker();
+  else closeBranchPicker();
+});
+branch.addEventListener('keydown', (event) => {
+  if (event.key !== 'ArrowDown' || branchPicker.hidden) return;
+  event.preventDefault();
+  void openBranchPicker();
+});
+branchSearch.addEventListener('input', renderBranchOptions);
+branchPicker.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape' || branchPopup.hidden) return;
+  event.preventDefault();
+  closeBranchPicker(true);
+});
 savedRepoSearch.addEventListener('input', renderSavedRepoOptions);
 savedRepoSearch.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') {
@@ -389,10 +412,12 @@ shortcutsDialog.addEventListener('close', () => repositoryMenuTrigger.focus());
 
 document.addEventListener('pointerdown', (event) => {
   if (!savedRepoPicker.contains(event.target)) closeSavedRepoPicker();
+  if (!branchPicker.contains(event.target)) closeBranchPicker();
   if (!repositoryActions.contains(event.target)) repositoryActions.open = false;
 });
 document.addEventListener('focusin', (event) => {
   if (!savedRepoPicker.contains(event.target)) closeSavedRepoPicker();
+  if (!branchPicker.contains(event.target)) closeBranchPicker();
 });
 
 repositoryActions.addEventListener('keydown', (event) => {
@@ -427,7 +452,8 @@ function resetWorktreeView() {
   rangeSelection = new Set();
   rangeAnchor = undefined;
   showWorktreeError();
-  branch.hidden = true;
+  closeBranchPicker();
+  branchPicker.hidden = true;
   branch.title = '';
   files.replaceChildren();
   pendingCommits.replaceChildren();
@@ -988,12 +1014,13 @@ function worktreeBranch(result) {
 }
 
 function renderBranchIndicator(members, grouped = false) {
+  closeBranchPicker();
   const available = members.filter(({ error }) => !error).map((member) => ({
     member,
     name: member.branch ?? (member.head ? `HEAD separado · ${member.head.slice(0, 7)}` : 'Sin commits'),
   }));
   if (!available.length) {
-    branch.hidden = true;
+    branchPicker.hidden = true;
     branch.title = '';
     return;
   }
@@ -1005,7 +1032,153 @@ function renderBranchIndicator(members, grouped = false) {
     ? available.map(({ member, name }) => `${member.name || member.path}\n${worktreeBranch(member)}`).join('\n\n')
     : `Rama ${worktreeBranch(available[0].member)}`;
   branch.setAttribute('aria-label', `${names.length > 1 ? 'Ramas' : 'Rama actual'}: ${names.join(', ')}`);
-  branch.hidden = false;
+  branchPicker.hidden = false;
+}
+
+function closeBranchPicker(returnFocus = false) {
+  if (branchPopup.hidden) return;
+  branchListRevision += 1;
+  branchPopup.hidden = true;
+  branch.setAttribute('aria-expanded', 'false');
+  if (returnFocus) branch.focus();
+}
+
+async function openBranchPicker() {
+  if (branchPicker.hidden || !activeView?.members.length) return;
+  branchSearch.value = '';
+  branchEntries = null;
+  branchOptions.replaceChildren();
+  branchEmpty.textContent = 'Cargando ramas…';
+  branchEmpty.hidden = false;
+  branchPopup.hidden = false;
+  branch.setAttribute('aria-expanded', 'true');
+  branchSearch.focus();
+
+  const revision = ++branchListRevision;
+  const members = activeView.members.filter(({ error }) => !error);
+  try {
+    const result = await window.visorgit.readBranches(members.map(({ path }) => path));
+    if (revision !== branchListRevision || branchPopup.hidden) return;
+    if (result.error) {
+      branchEntries = [];
+      branchEmpty.textContent = result.error;
+      return;
+    }
+    branchEntries = result.results.map((item) => ({
+      member: members.find(({ path }) => path === item.path),
+      branches: item.branches ?? [],
+      error: item.error,
+    })).filter(({ member }) => member);
+    renderBranchOptions();
+  } catch {
+    if (revision !== branchListRevision || branchPopup.hidden) return;
+    branchEntries = [];
+    branchEmpty.textContent = 'No se pudieron leer las ramas del proyecto.';
+    branchEmpty.hidden = false;
+  }
+}
+
+function renderBranchOptions() {
+  if (!Array.isArray(branchEntries)) return;
+  const query = normalizeSearchText(branchSearch.value.trim());
+  const showWorktreeNames = branchEntries.length > 1;
+  branchOptions.replaceChildren();
+  let count = 0;
+
+  for (const { member, branches, error } of branchEntries) {
+    const worktreeName = member.name || member.path;
+    const matches = (branch) => !query || normalizeSearchText(`${branch.name} ${worktreeName}`).includes(query);
+    const sections = branchSections(branches).map((section) => ({
+      ...section,
+      branches: section.branches.filter(matches),
+    })).filter(({ branches: sectionBranches }) => sectionBranches.length > 0);
+    const showError = error && (!query || normalizeSearchText(worktreeName).includes(query));
+    if (!sections.length && !showError) continue;
+
+    if (showWorktreeNames) {
+      const heading = document.createElement('li');
+      heading.className = 'branch-option-heading';
+      heading.textContent = worktreeName;
+      branchOptions.append(heading);
+    }
+
+    if (error) {
+      const item = document.createElement('li');
+      item.className = 'branch-option branch-option-error';
+      item.textContent = error;
+      branchOptions.append(item);
+      count += 1;
+      continue;
+    }
+
+    for (const section of sections) {
+      const heading = document.createElement('li');
+      heading.className = 'branch-category-heading';
+      heading.textContent = section.title;
+      branchOptions.append(heading);
+
+      for (const item of section.branches) {
+        const row = document.createElement('li');
+        row.className = 'branch-option';
+        if (item.current) {
+          row.classList.add('branch-option-current');
+          row.setAttribute('aria-current', 'true');
+        }
+        const marker = document.createElement('span');
+        marker.className = 'branch-option-marker';
+        marker.textContent = item.current ? '✓' : '';
+        marker.setAttribute('aria-hidden', 'true');
+        const name = document.createElement('span');
+        name.className = 'branch-option-name';
+        name.textContent = item.name;
+        const age = document.createElement('span');
+        age.className = 'branch-option-age';
+        age.textContent = formatBranchAge(item.updatedAt);
+        row.append(marker, name, age);
+        branchOptions.append(row);
+        count += 1;
+      }
+    }
+  }
+
+  branchEmpty.textContent = query ? 'No hay ramas que coincidan.' : 'Este proyecto todavía no tiene ramas.';
+  branchEmpty.hidden = count > 0;
+}
+
+function branchSections(branches) {
+  const localNames = new Set(branches.filter(({ kind }) => kind === 'local').map(({ name }) => name));
+  const visible = branches.filter((item) => item.kind !== 'remote' ||
+    !localNames.has(item.name.slice(item.name.indexOf('/') + 1)));
+  const defaultBranch = visible.find(({ default: isDefault }) => isDefault);
+  const remaining = visible.filter(({ default: isDefault }) => !isDefault);
+  const cutoff = Date.now() / 1000 - 3 * 24 * 60 * 60;
+  const recent = remaining.filter(({ updatedAt }) => Number.isFinite(updatedAt) && updatedAt >= cutoff);
+  const recentRefs = new Set(recent);
+  const other = remaining.filter((item) => !recentRefs.has(item));
+  return [
+    { title: 'Rama predeterminada', branches: defaultBranch ? [defaultBranch] : [] },
+    { title: 'Ramas recientes', branches: recent },
+    { title: 'Otras ramas', branches: other },
+  ].filter(({ branches: sectionBranches }) => sectionBranches.length > 0);
+}
+
+function formatBranchAge(updatedAt) {
+  if (!Number.isFinite(updatedAt)) return 'Sin commits';
+  const seconds = Math.max(0, Math.floor(Date.now() / 1000 - updatedAt));
+  if (seconds < 60) return 'hace menos de un minuto';
+  const units = [
+    ['minute', 60],
+    ['hour', 60 * 60],
+    ['day', 24 * 60 * 60],
+    ['month', 30 * 24 * 60 * 60],
+    ['year', 365 * 24 * 60 * 60],
+  ];
+  let selected = units[0];
+  for (const unit of units) {
+    if (seconds < unit[1]) break;
+    selected = unit;
+  }
+  return branchRelativeTime.format(-Math.floor(seconds / selected[1]), selected[0]);
 }
 
 function pushDescription(push) {

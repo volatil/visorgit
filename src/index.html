@@ -115,10 +115,18 @@
         <select id="saved-repos" class="saved-repositories-native" aria-label="Repositorios guardados" aria-hidden="true" tabindex="-1" disabled>
           <option value="">Todavía no hay repositorios guardados</option>
         </select>
-        <span id="branch" class="branch" aria-label="Rama actual" hidden>
-          <span id="branch-label">Rama</span>
-          <bdi id="branch-name"></bdi>
-        </span>
+        <div id="branch-picker" class="branch-picker" hidden>
+          <button id="branch" class="branch" type="button" aria-expanded="false" aria-controls="branch-popup">
+            <span id="branch-label">Rama</span>
+            <bdi id="branch-name"></bdi>
+            <span class="branch-chevron" aria-hidden="true"></span>
+          </button>
+          <div id="branch-popup" class="branch-popup" role="region" aria-label="Lista de ramas" hidden>
+            <input id="branch-search" class="branch-search" type="search" placeholder="Buscar ramas..." aria-label="Buscar ramas del proyecto" autocomplete="off" spellcheck="false">
+            <ul id="branch-options" class="branch-options" aria-label="Ramas del proyecto"></ul>
+            <p id="branch-empty" class="branch-empty" hidden></p>
+          </div>
+        </div>
         <details id="repository-actions">
           <summary aria-label="Acciones de repositorio y archivo" aria-controls="repository-menu"></summary>
           <ul id="repository-menu" class="repository-menu">

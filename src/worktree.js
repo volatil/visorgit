@@ -460,6 +460,50 @@ async function readWorktree(repo, verifiedLocation) {
   }
 }
 
+async function readBranches(repo) {
+  try {
+    const output = await git(repo, [
+      'for-each-ref', '--format=%(refname)%00%(symref)%00%(committerdate:unix)', 'refs/heads', 'refs/remotes',
+    ]);
+    let remoteDefaultRef;
+    const branches = output.toString('utf8').split('\n').flatMap((line) => {
+      if (!line) return [];
+      const [ref, symref, timestamp] = line.replace(/\r$/, '').split('\0');
+      if (!ref) return [];
+      if (symref) {
+        if (ref.startsWith('refs/remotes/') && ref.endsWith('/HEAD') && symref.startsWith('refs/remotes/')) {
+          remoteDefaultRef = symref;
+        }
+        return [];
+      }
+      const updatedAt = /^\d+$/.test(timestamp ?? '') ? Number(timestamp) : null;
+      if (ref.startsWith('refs/heads/')) {
+        const name = ref.slice('refs/heads/'.length);
+        return [{ name, kind: 'local', current: name === repo.branch, updatedAt, default: false }];
+      }
+      if (ref.startsWith('refs/remotes/')) {
+        return [{ name: ref.slice('refs/remotes/'.length), kind: 'remote', current: false, updatedAt, default: false }];
+      }
+      return [];
+    });
+    if (repo.branch && !branches.some(({ name, kind }) => kind === 'local' && name === repo.branch)) {
+      branches.push({ name: repo.branch, kind: 'local', current: true, updatedAt: null, default: false });
+    }
+    const remoteDefaultName = /^refs\/remotes\/[^/]+\/(.+)$/.exec(remoteDefaultRef ?? '')?.[1];
+    const defaultBranch = branches.find(({ name, kind }) => kind === 'local' && name === remoteDefaultName) ??
+      branches.find(({ name, kind }) => kind === 'remote' && name === remoteDefaultRef?.slice('refs/remotes/'.length)) ??
+      branches.find(({ name, kind }) => kind === 'local' && name === 'main') ??
+      branches.find(({ name, kind }) => kind === 'local' && name === 'master') ??
+      branches.find(({ current, kind }) => current && kind === 'local') ??
+      branches.find(({ kind }) => kind === 'local');
+    if (defaultBranch) defaultBranch.default = true;
+    branches.sort((left, right) => left.kind.localeCompare(right.kind) || left.name.localeCompare(right.name));
+    return { branches };
+  } catch (error) {
+    return { error: error.killed ? 'Git tardó demasiado en listar las ramas.' : 'No se pudieron leer las ramas de Git.' };
+  }
+}
+
 async function readDiff(repo, file, view, fingerprintOnly) {
   if (!file?.views.includes(view)) return { error: 'El estado seleccionado ya no está disponible.' };
   if (file.unsupportedPath) return { error: 'La ruta del archivo no se puede representar en UTF-8.' };
@@ -950,6 +994,7 @@ async function revertLatestCommit(worktree, selection, pendingOnly) {
 
 module.exports = {
   openWorktree,
+  readBranches,
   readDiff,
   readHistory,
   readCommitHistory,
