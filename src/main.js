@@ -423,8 +423,8 @@ app.whenReady().then(async () => {
     return showAppDialog({ title: 'No se pudo completar la acción', message, action: 'Aceptar' });
   }
 
-  async function openContainingFolder(path) {
-    const directory = await desktopPath(posix.dirname(path));
+  async function openContainingFolder(path, isRepository = false) {
+    const directory = await desktopPath(isRepository ? path : posix.dirname(path));
     if (!(await stat(directory)).isDirectory()) throw new Error('La ruta no es una carpeta.');
     const error = await shell.openPath(directory);
     if (error) throw new Error(error);
@@ -480,15 +480,15 @@ app.whenReady().then(async () => {
   }
 
   function fileMenuTarget(path, fileId) {
-    if (typeof path !== 'string' || typeof fileId !== 'string') return;
+    if (typeof path !== 'string' || (fileId !== null && typeof fileId !== 'string')) return;
     const worktree = activeWorktrees.get(path);
     if (!worktree) return;
     const file = worktree.files.find(({ id }) => id === fileId);
-    if (!file) return;
+    if (!file && fileId !== null) return;
     const session = latestOpen;
-    const absolute = absoluteFilePath(worktree.path, file.path);
-    const supported = !file.unsupportedPath;
-    const existsInStatus = file.worktreeStatus !== 'D' && (file.indexStatus !== 'D' || file.untracked);
+    const absolute = file ? absoluteFilePath(worktree.path, file.path) : worktree.path;
+    const supported = !file?.unsupportedPath;
+    const existsInStatus = !file || (file.worktreeStatus !== 'D' && (file.indexStatus !== 'D' || file.untracked));
 
     function fileAction(id, label, action, error, enabled = supported) {
       return {
@@ -508,13 +508,13 @@ app.whenReady().then(async () => {
 
     const actions = [
       fileAction('copy-absolute', 'Copiar ruta de archivo', () => clipboard.writeText(absolute), 'No se pudo copiar la ruta al portapapeles.'),
-      fileAction('copy-relative', 'Copiar ruta relativa de archivo', () => clipboard.writeText(file.path), 'No se pudo copiar la ruta al portapapeles.'),
+      fileAction('copy-relative', 'Copiar ruta relativa de archivo', () => clipboard.writeText(file?.path ?? '.'), 'No se pudo copiar la ruta al portapapeles.'),
       fileAction('open-code', 'Abrir en Visual Studio Code', () => openInCode(absolute),
         process.platform === 'win32'
           ? 'No se pudo abrir el archivo en Visual Studio Code. Comprueba que exista y que el comando code esté disponible en Ubuntu WSL.'
           : 'No se pudo abrir el archivo en Visual Studio Code. Comprueba que exista y que el comando code esté disponible en el PATH.',
         supported && existsInStatus),
-      fileAction('show-explorer', 'Abrir carpeta del archivo', () => openContainingFolder(absolute), 'No se pudo abrir la carpeta del archivo.'),
+      fileAction('show-explorer', 'Abrir carpeta del archivo', () => openContainingFolder(absolute, !file), 'No se pudo abrir la carpeta del archivo.'),
     ];
     return { worktree, file, session, actions };
   }
@@ -527,7 +527,7 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.handle('worktree:file-menu', (event, path, fileId) => {
-    if (!isAppWindow(event)) return;
+    if (!isAppWindow(event) || typeof fileId !== 'string') return;
     const target = fileMenuTarget(path, fileId);
     if (!target) return;
     const { worktree, file, session, actions } = target;

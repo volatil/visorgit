@@ -301,12 +301,21 @@ function updateSavedWorktreeButtons() {
   updateFileActionButtons();
 }
 
+function repositoryActionPath() {
+  return activeView?.type === 'worktree' ? activeView.members[0]?.path : undefined;
+}
+
 function updateFileActionButtons() {
   const file = diffSelection?.file;
-  const available = !opening && !writing && file && !file.unsupportedPath;
-  const exists = file && file.worktreeStatus !== 'D' && (file.indexStatus !== 'D' || file.untracked);
+  const available = !opening && !writing && (file ? !file.unsupportedPath : Boolean(repositoryActionPath()));
+  const exists = !file || (file.worktreeStatus !== 'D' && (file.indexStatus !== 'D' || file.untracked));
+  const subject = file ? 'archivo' : 'repositorio';
   for (const button of fileActionButtons) {
-    button.disabled = !available || (button.dataset.fileAction === 'open-code' && !exists);
+    const action = button.dataset.fileAction;
+    button.disabled = !available || (action === 'open-code' && !exists);
+    if (action === 'copy-absolute') button.textContent = 'Copiar ruta del ' + subject;
+    if (action === 'copy-relative') button.textContent = 'Copiar ruta relativa del ' + subject;
+    if (action === 'show-explorer') button.textContent = 'Abrir carpeta del ' + subject;
   }
 }
 
@@ -394,9 +403,10 @@ repositoryActions.addEventListener('keydown', (event) => {
 
 for (const button of fileActionButtons) {
   button.addEventListener('click', async () => {
-    if (!diffSelection || opening || writing) return;
+    const path = diffSelection?.worktreePath ?? repositoryActionPath();
+    if (!path || opening || writing) return;
     try {
-      await window.visorgit.runFileAction(diffSelection.worktreePath, diffSelection.file.id, button.dataset.fileAction);
+      await window.visorgit.runFileAction(path, diffSelection?.file.id ?? null, button.dataset.fileAction);
     } catch {
       showWorktreeError('No se pudo ejecutar la acción del archivo.');
     }
