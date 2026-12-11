@@ -7,6 +7,7 @@
   <title>Visor Git</title>
   <link rel="stylesheet" href="styles.css">
   <script src="diff-view.js" defer></script>
+  <script src="history-view.js" defer></script>
   <script src="file-selection.js" defer></script>
   <script src="keyboard-shortcuts.js" defer></script>
   <script src="saved-repo-labels.js" defer></script>
@@ -128,6 +129,11 @@
           </ul>
         </details>
       </header>
+      <div class="view-tabs" role="tablist" aria-label="Vista del repositorio">
+        <button id="changes-tab" type="button" role="tab" aria-selected="true" aria-controls="changes-view">Cambios</button>
+        <button id="history-tab" type="button" role="tab" aria-selected="false" aria-controls="history-view" tabindex="-1">Historial</button>
+      </div>
+      <div id="changes-view" class="changes-view" role="tabpanel" aria-labelledby="changes-tab">
       <header class="changes-header">
         <p id="changes-group" class="changes-group" hidden></p>
         <div class="changes-heading">
@@ -158,6 +164,35 @@
         <div id="pending-commits" class="pending-commits" aria-label="Commits pendientes de publicar" hidden></div>
         <span id="operation-status" class="visually-hidden" role="status"></span>
       </form>
+      </div>
+      <section id="history-view" class="history-view" role="tabpanel" aria-labelledby="history-tab" hidden>
+        <select id="history-worktree" aria-label="Worktree del historial" hidden></select>
+        <p id="history-status" class="message" role="status"></p>
+        <ul id="history-commits" class="history-list" aria-label="Commits"></ul>
+        <button id="more-history" class="secondary-button" type="button" hidden>Ver más commits</button>
+      </section>
+    </section>
+    <section id="history-detail" class="history-detail" aria-label="Detalles del commit" hidden>
+      <header class="diff-header">
+        <h2 id="history-subject"></h2>
+        <p id="history-meta" class="history-meta"></p>
+      </header>
+      <div class="history-columns">
+        <section class="history-file-panel" aria-label="Archivos del commit">
+          <p id="history-file-count" class="history-meta" role="status"></p>
+          <ul id="history-files" class="history-list"></ul>
+        </section>
+        <section class="history-diff" aria-label="Diff del commit">
+          <h3 id="history-file-name"></h3>
+          <div class="diff-panel">
+            <p id="history-diff-status" class="message" role="status" hidden></p>
+            <table id="history-diff-content" class="diff-content" aria-label="Diff del archivo en el commit" hidden>
+              <thead><tr><th scope="col">Antes</th><th scope="col">Después</th><th scope="col">Código</th></tr></thead>
+              <tbody id="history-diff-lines"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
     </section>
     <div id="workspace-splitter" class="workspace-splitter" role="separator" aria-orientation="vertical" aria-label="Ajustar ancho de la columna izquierda" aria-valuemin="225" aria-valuenow="340" aria-valuemax="700" tabindex="0"></div>
     <section id="details" class="details" aria-label="Cambios del archivo" hidden>

@@ -494,6 +494,57 @@ async function readDiff(repo, file, view, fingerprintOnly) {
   }
 }
 
+async function readHistory(worktree, offset) {
+  if (!worktree.head) return { commits: [], more: false };
+  try {
+    const output = await git(worktree, [
+      'log', '-z', '--format=%H%x00%an%x00%aI%x00%s', '--max-count=51', `--skip=${offset}`, worktree.head, '--',
+    ]);
+    const fields = output.toString('utf8').split('\0');
+    fields.pop();
+    const commits = [];
+    for (let index = 0; index < fields.length; index += 4) {
+      const [hash, author, date, subject] = fields.slice(index, index + 4);
+      commits.push({ hash, author, date, subject });
+    }
+    return { commits: commits.slice(0, 50), more: commits.length > 50 };
+  } catch {
+    return { error: 'No se pudo leer el historial de este repositorio.' };
+  }
+}
+
+async function readCommitHistory(worktree, hash, path) {
+  if (typeof hash !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(hash) || !worktree.head) {
+    return { error: 'El commit seleccionado ya no está disponible.' };
+  }
+  try {
+    await git(worktree, ['merge-base', '--is-ancestor', hash, worktree.head]);
+    const parents = (await git(worktree, ['rev-list', '--parents', '-n', '1', hash])).toString().trim().split(' ');
+    if (parents[0] !== hash) return { error: 'El commit seleccionado ya no está disponible.' };
+    const args = ['diff-tree', '--root', '--no-commit-id', '-r', '--no-renames'];
+    const revisions = parents[1] ? [parents[1], hash] : [hash];
+    if (path === undefined) {
+      const output = await git(worktree, [...args, '--name-status', '-z', ...revisions, '--']);
+      const fields = output.toString('latin1').split('\0');
+      fields.pop();
+      const files = [];
+      for (let index = 0; index < fields.length; index += 2) {
+        const bytes = Buffer.from(fields[index + 1], 'latin1');
+        const name = bytes.toString('utf8');
+        files.push({ path: name, status: fields[index], unsupportedPath: !bytes.equals(Buffer.from(name)) });
+      }
+      return { files };
+    }
+    if (!isSafeRepoRelativePath(path)) return { error: 'La ruta del archivo no es válida.' };
+    const output = await git(worktree, [...args, '--patch', '--no-color', '--no-ext-diff', '--no-textconv', ...revisions, '--', path]);
+    const { hunks, binary } = parseDiff(output);
+    if (hunks.length) return { hunks };
+    return { message: binary ? 'Archivo binario. Git no ofrece un diff de texto.' : 'Este archivo no tiene cambios de texto en el commit.' };
+  } catch {
+    return { error: 'No se pudo leer el commit seleccionado.' };
+  }
+}
+
 function isSafeRepoRelativePath(path) {
   return typeof path === 'string' && path.length > 0 && !path.includes('\0') && !path.startsWith('/') &&
     !path.split('/').some((part) => !part || part === '.' || part === '..');
@@ -835,6 +886,8 @@ async function revertPendingCommit(worktree, selection) {
 module.exports = {
   openWorktree,
   readDiff,
+  readHistory,
+  readCommitHistory,
   canDiscard,
   discardChanges,
   canCommitFile,

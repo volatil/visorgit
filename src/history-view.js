@@ -1,0 +1,189 @@
+const changesTab = document.querySelector('#changes-tab');
+const historyTab = document.querySelector('#history-tab');
+const changesView = document.querySelector('#changes-view');
+const historyView = document.querySelector('#history-view');
+const historyWorktree = document.querySelector('#history-worktree');
+const historyStatus = document.querySelector('#history-status');
+const historyCommits = document.querySelector('#history-commits');
+const moreHistory = document.querySelector('#more-history');
+const historyDetail = document.querySelector('#history-detail');
+const historySubject = document.querySelector('#history-subject');
+const historyMeta = document.querySelector('#history-meta');
+const historyFiles = document.querySelector('#history-files');
+const historyFileCount = document.querySelector('#history-file-count');
+const historyFileName = document.querySelector('#history-file-name');
+const historyDiffStatus = document.querySelector('#history-diff-status');
+const historyDiffContent = document.querySelector('#history-diff-content');
+const historyDiffLines = document.querySelector('#history-diff-lines');
+const historyDate = new Intl.DateTimeFormat('es', { dateStyle: 'medium' });
+let historySource;
+let historyOffset = 0;
+let historyRevision = 0;
+let commitRevision = 0;
+let historyFileRevision = 0;
+
+function setRepositoryTab(tab) {
+  const showingHistory = tab === historyTab;
+  for (const button of [changesTab, historyTab]) {
+    button.setAttribute('aria-selected', String(button === tab));
+    button.tabIndex = button === tab ? 0 : -1;
+  }
+  changesView.hidden = showingHistory;
+  historyView.hidden = !showingHistory;
+  historyView.closest('.workspace').classList.toggle('show-history', showingHistory);
+  if (showingHistory) syncHistoryView();
+}
+
+for (const tab of [changesTab, historyTab]) {
+  tab.addEventListener('click', () => setRepositoryTab(tab));
+  tab.addEventListener('keydown', (event) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const next = event.key === 'Home' ? changesTab : event.key === 'End' ? historyTab :
+      tab === changesTab ? historyTab : changesTab;
+    setRepositoryTab(next);
+    next.focus();
+  });
+}
+historyWorktree.addEventListener('change', syncHistoryView);
+moreHistory.addEventListener('click', () => void loadHistoryPage());
+
+function syncHistoryView() {
+  if (historyView.hidden) return;
+  const members = (activeView?.members ?? []).filter((member) => !member.error);
+  const selected = members.find(({ path }) => path === historyWorktree.value) ?? members[0];
+  historyWorktree.replaceChildren(...members.map(({ path, name }) => new Option(name || path, path)));
+  historyWorktree.hidden = members.length < 2;
+  if (selected) historyWorktree.value = selected.path;
+  if (historySource && selected && historySource.path === selected.path && historySource.head === selected.head) return;
+
+  historySource = selected;
+  historyRevision += 1;
+  commitRevision += 1;
+  historyFileRevision += 1;
+  historyOffset = 0;
+  historyCommits.replaceChildren();
+  moreHistory.hidden = true;
+  historyDetail.hidden = true;
+  if (!selected) {
+    historyStatus.textContent = 'Abre un repositorio para ver su historial.';
+    historyStatus.hidden = false;
+    return;
+  }
+  void loadHistoryPage();
+}
+
+function historyRow(label, caption, onClick) {
+  const row = document.createElement('li');
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'history-row';
+  button.setAttribute('aria-pressed', 'false');
+  const title = document.createElement('span');
+  title.textContent = label;
+  button.append(title);
+  if (caption) {
+    const meta = document.createElement('small');
+    meta.textContent = caption;
+    button.append(meta);
+  }
+  button.addEventListener('click', () => {
+    button.closest('ul').querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
+    button.setAttribute('aria-pressed', 'true');
+    void onClick();
+  });
+  row.append(button);
+  return row;
+}
+
+async function loadHistoryPage() {
+  if (!historySource) return;
+  const revision = historyRevision;
+  const { path } = historySource;
+  moreHistory.disabled = true;
+  historyStatus.hidden = false;
+  historyStatus.textContent = 'Cargando commits…';
+  const result = await window.visorgit.readHistory(path, historyOffset)
+    .catch(() => ({ error: 'No se pudo cargar el historial.' }));
+  if (revision !== historyRevision) return;
+  moreHistory.disabled = false;
+  historyStatus.textContent = result.error || 'Todavía no hay commits.';
+  if (result.error) return;
+  const fragment = document.createDocumentFragment();
+  for (const commit of result.commits) {
+    const metadata = commitMetadata(commit);
+    fragment.append(historyRow(commit.subject || '(Sin mensaje)', metadata, () => openHistoryCommit(path, commit)));
+  }
+  historyCommits.append(fragment);
+  historyOffset += result.commits.length;
+  historyStatus.hidden = historyOffset > 0;
+  moreHistory.hidden = !result.more;
+}
+
+function commitMetadata({ hash, author, date }) {
+  const formattedDate = Number.isFinite(Date.parse(date)) ? historyDate.format(new Date(date)) : '';
+  return [author, formattedDate, hash.slice(0, 8)].filter(Boolean).join(' · ');
+}
+
+async function openHistoryCommit(repo, commit) {
+  const revision = ++commitRevision;
+  historyFileRevision += 1;
+  historyDetail.hidden = false;
+  historySubject.textContent = commit.subject || '(Sin mensaje)';
+  historyMeta.textContent = commitMetadata(commit);
+  historyMeta.title = commit.hash;
+  historyFiles.replaceChildren();
+  historyFileCount.textContent = 'Cargando archivos…';
+  historyFileName.textContent = '';
+  showHistoryDiff();
+
+  const result = await window.visorgit.readCommitHistory(repo, commit.hash)
+    .catch(() => ({ error: 'No se pudieron cargar los archivos del commit.' }));
+  if (revision !== commitRevision) return;
+  if (result.error) {
+    historyFileCount.textContent = result.error;
+    return;
+  }
+  const count = result.files.length;
+  historyFileCount.textContent = `${count} ${count === 1 ? 'archivo con cambios' : 'archivos con cambios'}`;
+  const statuses = { A: ['+', 'Agregado', 'added'], D: ['−', 'Eliminado', 'deleted'], M: ['•', 'Modificado', 'modified'] };
+  for (const file of result.files) {
+    const row = historyRow(file.path, '', () => openHistoryDiff(repo, commit.hash, file));
+    const [symbol, label, kind] = statuses[file.status] ?? statuses.M;
+    const state = document.createElement('span');
+    state.className = `history-file-state ${kind}`;
+    state.textContent = symbol;
+    state.setAttribute('aria-label', label);
+    state.title = label;
+    const button = row.firstChild;
+    button.classList.add('history-file-row');
+    button.append(state);
+    button.disabled = file.unsupportedPath;
+    if (!file.unsupportedPath) {
+      row.addEventListener('contextmenu', (event) => {
+        event.preventDefault();
+        void window.visorgit.showFileMenu(repo, file.path, commit.hash).catch(() => {
+          historyFileCount.textContent = 'No se pudo abrir el menú del archivo.';
+        });
+      });
+    }
+    historyFiles.append(row);
+  }
+  historyFiles.querySelector('button:enabled')?.click();
+}
+
+async function openHistoryDiff(repo, hash, file) {
+  const revision = ++historyFileRevision;
+  historyFileName.textContent = file.path;
+  showHistoryDiff({ message: 'Leyendo diff…' });
+  const result = await window.visorgit.readCommitHistory(repo, hash, file.path)
+    .catch(() => ({ error: 'No se pudo leer el diff del commit.' }));
+  if (revision === historyFileRevision) showHistoryDiff(result);
+}
+
+function showHistoryDiff(result = {}) {
+  historyDiffStatus.textContent = result.error || result.message || '';
+  historyDiffStatus.hidden = !historyDiffStatus.textContent;
+  historyDiffContent.hidden = !result.hunks;
+  historyDiffLines.replaceChildren(...(result.hunks ? [renderDiffRows(result.hunks)] : []));
+}

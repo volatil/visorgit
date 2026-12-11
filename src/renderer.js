@@ -422,6 +422,7 @@ function selectedSavedWorktree() {
 function resetWorktreeView() {
   worktreeSession = undefined;
   activeView = undefined;
+  syncHistoryView();
   rangeSelection = new Set();
   rangeAnchor = undefined;
   showWorktreeError();
@@ -788,8 +789,8 @@ files.addEventListener('keydown', (event) => {
 document.addEventListener('keydown', (event) => {
   keyboardShortcuts.handleKeyboardShortcut(event, {
     dialogOpen: Boolean(document.querySelector('dialog[open]')),
-    commitEnabled: !commitButton.disabled,
-    pushEnabled: !pushButton.disabled,
+    commitEnabled: !changesView.hidden && !commitButton.disabled,
+    pushEnabled: !changesView.hidden && !pushButton.disabled,
     onCommit: () => commitButton.click(),
     onPush: () => pushButton.click(),
     onOpenProject: async () => {
@@ -946,6 +947,7 @@ function showWorktreeError(error = '') {
 function renderWorktree(result) {
   showWorktreeError();
   activeView = { type: 'worktree', members: [result] };
+  syncHistoryView();
   renderPendingCommits();
   branchName.textContent = worktreeBranch(result);
   branch.hidden = false;
@@ -993,6 +995,7 @@ function pushDescription(push) {
 function renderWorktreeGroup(groupName, members) {
   showWorktreeError();
   activeView = { type: 'group', groupName, members };
+  syncHistoryView();
   renderPendingCommits();
   branch.hidden = true;
   message.hidden = true;

@@ -3,7 +3,7 @@ const { mkdirSync, writeFileSync } = require('node:fs');
 const { readFile, stat } = require('node:fs/promises');
 const { join, posix } = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { openWorktree, readDiff, canDiscard, discardChanges, commitFiles, commitLines, fetchBranch, fetchAndPullWorktree, pushBranch, revertPendingCommit, absoluteFilePath, openInCode, desktopPath } = require('./worktree');
+const { openWorktree, readDiff, readHistory, readCommitHistory, canDiscard, discardChanges, commitFiles, commitLines, fetchBranch, fetchAndPullWorktree, pushBranch, revertPendingCommit, absoluteFilePath, openInCode, desktopPath } = require('./worktree');
 const {
   addSavedWorktree,
   findSavedWorktreeGroup,
@@ -15,7 +15,7 @@ const {
 } = require('./saved-worktrees');
 
 const page = 'visorgit://app/index.html';
-const assets = new Map(['index.html', 'renderer.js', 'diff-view.js', 'file-selection.js', 'keyboard-shortcuts.js', 'saved-repo-labels.js', 'styles.css'].map((name) => [
+const assets = new Map(['index.html', 'renderer.js', 'diff-view.js', 'history-view.js', 'file-selection.js', 'keyboard-shortcuts.js', 'saved-repo-labels.js', 'styles.css'].map((name) => [
   `visorgit://app/${name}`,
   pathToFileURL(join(__dirname, name)).href,
 ]));
@@ -272,6 +272,18 @@ app.whenReady().then(async () => {
     return readDiff(worktree, file, view, fingerprintOnly === true);
   });
 
+  ipcMain.handle('history:list', (event, path, offset) => {
+    const worktree = isAppWindow(event) && activeWorktrees.get(path);
+    if (!worktree || !Number.isSafeInteger(offset) || offset < 0) return { error: 'El repositorio ya no está disponible.' };
+    return readHistory(worktree, offset);
+  });
+
+  ipcMain.handle('history:commit', (event, path, hash, file) => {
+    const worktree = isAppWindow(event) && activeWorktrees.get(path);
+    if (!worktree || (file !== undefined && typeof file !== 'string')) return { error: 'El repositorio ya no está disponible.' };
+    return readCommitHistory(worktree, hash, file);
+  });
+
   async function writeWorktrees(worktrees, write) {
     writing = true;
     try {
@@ -522,9 +534,13 @@ app.whenReady().then(async () => {
     const file = worktree.files.find(({ id }) => id === fileId);
     if (!file && fileId !== null) return;
     const session = latestOpen;
+    const exists = !file || (file.worktreeStatus !== 'D' && (file.indexStatus !== 'D' || file.untracked));
+    return { worktree, file, session, actions: fileActions(worktree, file, session, exists) };
+  }
+
+  function fileActions(worktree, file, session, fileExists, folderExists = true) {
     const absolute = file ? absoluteFilePath(worktree.path, file.path) : worktree.path;
     const supported = !file?.unsupportedPath;
-    const existsInStatus = !file || (file.worktreeStatus !== 'D' && (file.indexStatus !== 'D' || file.untracked));
 
     function fileAction(id, label, action, error, enabled = supported) {
       return {
@@ -542,17 +558,17 @@ app.whenReady().then(async () => {
       };
     }
 
-    const actions = [
+    return [
       fileAction('copy-absolute', 'Copiar ruta de archivo', () => clipboard.writeText(absolute), 'No se pudo copiar la ruta al portapapeles.'),
       fileAction('copy-relative', 'Copiar ruta relativa de archivo', () => clipboard.writeText(file?.path ?? '.'), 'No se pudo copiar la ruta al portapapeles.'),
       fileAction('open-code', 'Abrir en Visual Studio Code', () => openInCode(absolute),
         process.platform === 'win32'
           ? 'No se pudo abrir el archivo en Visual Studio Code. Comprueba que exista y que el comando code esté disponible en Ubuntu WSL.'
           : 'No se pudo abrir el archivo en Visual Studio Code. Comprueba que exista y que el comando code esté disponible en el PATH.',
-        supported && existsInStatus),
-      fileAction('show-explorer', 'Abrir carpeta del archivo', () => openContainingFolder(absolute, !file), 'No se pudo abrir la carpeta del archivo.'),
+        supported && fileExists),
+      fileAction('show-explorer', 'Abrir carpeta del archivo', () => openContainingFolder(absolute, !file), 'No se pudo abrir la carpeta del archivo.',
+        supported && folderExists),
     ];
-    return { worktree, file, session, actions };
   }
 
   ipcMain.handle('worktree:file-action', (event, path, fileId, actionId) => {
@@ -562,11 +578,7 @@ app.whenReady().then(async () => {
     if (action?.enabled) return action.click();
   });
 
-  ipcMain.handle('worktree:file-menu', (event, path, fileId) => {
-    if (!isAppWindow(event) || typeof fileId !== 'string') return;
-    const target = fileMenuTarget(path, fileId);
-    if (!target) return;
-    const { worktree, file, session, actions } = target;
+  function showFileContextMenu(actions, discard) {
     Menu.buildFromTemplate([
       ...actions.slice(0, 2),
       { type: 'separator' },
@@ -574,10 +586,40 @@ app.whenReady().then(async () => {
       { type: 'separator' },
       {
         label: 'Descartar cambios',
-        enabled: !discarding && !writing && canDiscard(worktree, file),
-        click: () => { void confirmDiscard(session, path, fileId); },
+        enabled: Boolean(discard),
+        click: discard ?? (() => {}),
       },
     ]).popup({ window });
+  }
+
+  ipcMain.handle('worktree:file-menu', async (event, path, fileId, commitHash) => {
+    if (!isAppWindow(event) || typeof path !== 'string' || typeof fileId !== 'string') return;
+    if (commitHash === undefined) {
+      const target = fileMenuTarget(path, fileId);
+      if (!target) return;
+      const { worktree, file, session, actions } = target;
+      const discard = !discarding && !writing && canDiscard(worktree, file)
+        ? () => { void confirmDiscard(session, path, fileId); }
+        : undefined;
+      showFileContextMenu(actions, discard);
+      return;
+    }
+
+    const worktree = activeWorktrees.get(path);
+    if (!worktree) return;
+    const session = latestOpen;
+    const { files } = await readCommitHistory(worktree, commitHash);
+    const file = files?.find((entry) => entry.path === fileId && !entry.unsupportedPath);
+    if (!file || session !== latestOpen || window.isDestroyed()) return;
+
+    const absolute = absoluteFilePath(worktree.path, file.path);
+    const fileInfo = (location) => desktopPath(location).then(stat).catch(() => null);
+    const [currentFile, currentFolder] = await Promise.all([
+      fileInfo(absolute),
+      fileInfo(posix.dirname(absolute)),
+    ]);
+    if (session !== latestOpen || window.isDestroyed()) return;
+    showFileContextMenu(fileActions(worktree, file, session, currentFile?.isFile() === true, currentFolder?.isDirectory() === true));
   });
 
   return window.loadURL(page);

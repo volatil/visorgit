@@ -54,7 +54,7 @@ function updateDiffLineSelection() {
     : 'Marca las líneas que quieres incluir en el commit.';
 }
 
-function renderDiffLine(line) {
+function renderDiffLine(line, selectable = Boolean(diffSelection?.lines)) {
   const row = document.createElement('tr');
   row.className = `diff-${line.kind}`;
   for (const number of [line.before, line.after]) {
@@ -62,7 +62,7 @@ function renderDiffLine(line) {
     cell.className = 'line-number';
     cell.textContent = number ?? '';
   }
-  if (diffSelection?.lines && line.kind !== 'context') {
+  if (selectable && line.kind !== 'context') {
     const id = line.kind === 'added' ? '+' + line.after : '-' + line.before;
     const cell = row.cells[line.kind === 'added' ? 1 : 0];
     const button = document.createElement('button');
@@ -126,18 +126,22 @@ function renderDiff(result) {
     return;
   }
 
+  diffLines.replaceChildren(renderDiffRows(result.hunks, Boolean(diffSelection?.lines)));
+  updateGitButtons();
+}
+
+function renderDiffRows(hunks, selectable = false) {
   const rows = document.createDocumentFragment();
-  for (const hunk of result.hunks) {
+  for (const hunk of hunks) {
     const header = document.createElement('tr');
     header.className = 'diff-hunk';
     const cell = header.insertCell();
     cell.colSpan = 3;
     cell.textContent = hunk.header;
     rows.append(header);
-    for (const line of hunk.lines) rows.append(renderDiffLine(line));
+    for (const line of hunk.lines) rows.append(renderDiffLine(line, selectable));
   }
-  diffLines.replaceChildren(rows);
-  updateGitButtons();
+  return rows;
 }
 
 async function requestDiff(worktreePath, file, view, fingerprintOnly = false) {
