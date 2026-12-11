@@ -1,5 +1,6 @@
 const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net, protocol, shell } = require('electron');
-const { stat } = require('node:fs/promises');
+const { mkdirSync, writeFileSync } = require('node:fs');
+const { readFile, stat } = require('node:fs/promises');
 const { join, posix } = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { openWorktree, readDiff, canDiscard, discardChanges, commitFiles, fetchBranch, fetchAndPullWorktree, pushBranch, revertPendingCommit, absoluteFilePath, openInCode, desktopPath } = require('./worktree');
@@ -30,11 +31,17 @@ app.whenReady().then(async () => {
   });
 
   nativeTheme.themeSource = 'dark';
+  const minWidth = 560;
+  const minHeight = 410;
+  const userData = app.getPath('userData');
+  const windowStatePath = join(userData, 'window-state.json');
+  const windowState = await readFile(windowStatePath, 'utf8').then(JSON.parse).catch(() => null);
   const window = new BrowserWindow({
-    width: 1040,
-    height: 720,
-    minWidth: 560,
-    minHeight: 410,
+    width: Number.isInteger(windowState?.width) && windowState.width >= minWidth ? windowState.width : 1040,
+    height: Number.isInteger(windowState?.height) && windowState.height >= minHeight ? windowState.height : 720,
+    minWidth,
+    minHeight,
+    show: false,
     backgroundColor: '#11161d',
     icon: join(__dirname, 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
     webPreferences: {
@@ -43,6 +50,23 @@ app.whenReady().then(async () => {
       sandbox: true,
       nodeIntegration: false,
     },
+  });
+
+  let maximized = windowState?.maximized === true;
+  window.on('maximize', () => { maximized = true; });
+  window.on('unmaximize', () => { if (!window.isMinimized()) maximized = false; });
+  window.once('ready-to-show', () => {
+    if (maximized) window.maximize();
+    window.show();
+  });
+  window.on('close', () => {
+    const { width, height } = window.getNormalBounds();
+    try {
+      mkdirSync(userData, { recursive: true });
+      writeFileSync(windowStatePath, JSON.stringify({ width, height, maximized }));
+    } catch (error) {
+      console.error('No se pudo guardar el tamaño de la ventana.', error);
+    }
   });
 
   window.removeMenu();
