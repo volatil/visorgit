@@ -247,31 +247,30 @@
         <div class="stash-view-title">
           <h1>Cambios guardados</h1>
           <p id="stash-view-status" role="status">Selecciona un conjunto guardado para revisar sus archivos.</p>
+          <select id="stash-snapshot-picker" aria-label="Conjunto de cambios guardados"></select>
         </div>
         <div class="stash-view-actions">
           <button id="stash-restore" type="button" disabled>Restaurar</button>
           <button id="stash-discard" class="secondary-button" type="button" disabled>Descartar</button>
-          <button id="stash-close" class="secondary-button" type="button">Volver a Cambios</button>
+          <button id="stash-close" class="secondary-button" type="button">Cerrar</button>
         </div>
       </header>
-      <section class="stash-panel stash-snapshot-panel" aria-label="Conjuntos guardados">
-        <h2>Conjuntos</h2>
-        <ul id="stash-snapshots" class="stash-list"></ul>
-      </section>
-      <section class="stash-panel stash-file-panel" aria-label="Archivos del conjunto guardado">
-        <p id="stash-file-count" class="stash-panel-heading" role="status">Selecciona un conjunto guardado.</p>
-        <ul id="stash-files" class="stash-list"></ul>
-      </section>
-      <section class="stash-panel stash-diff-panel" aria-label="Diff del archivo guardado">
-        <h2 id="stash-file-name"></h2>
-        <div class="diff-panel">
-          <p id="stash-diff-status" class="message" role="status" hidden></p>
-          <table id="stash-diff-content" class="diff-content" aria-label="Diff del cambio guardado" hidden>
-            <thead><tr><th scope="col">Antes</th><th scope="col">Después</th><th scope="col">Código</th></tr></thead>
-            <tbody id="stash-diff-lines"></tbody>
-          </table>
-        </div>
-      </section>
+      <div class="stash-columns">
+        <section class="stash-panel stash-file-panel" aria-label="Archivos del conjunto guardado">
+          <p id="stash-file-count" class="stash-panel-heading" role="status">Selecciona un conjunto guardado.</p>
+          <ul id="stash-files" class="stash-list"></ul>
+        </section>
+        <section class="stash-panel stash-diff-panel" aria-label="Diff del archivo guardado">
+          <h2 id="stash-file-name"></h2>
+          <div class="diff-panel">
+            <p id="stash-diff-status" class="message" role="status" hidden></p>
+            <table id="stash-diff-content" class="diff-content" aria-label="Diff del cambio guardado" hidden>
+              <thead><tr><th scope="col">Antes</th><th scope="col">Después</th><th scope="col">Código</th></tr></thead>
+              <tbody id="stash-diff-lines"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
     </section>
     <div id="workspace-splitter" class="workspace-splitter" role="separator" aria-orientation="vertical" aria-label="Ajustar ancho de la columna izquierda" aria-valuemin="225" aria-valuenow="340" aria-valuemax="700" tabindex="0"></div>
     <section id="details" class="details" aria-label="Cambios del archivo" hidden>

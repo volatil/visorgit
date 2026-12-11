@@ -25,10 +25,10 @@ const stashTrigger = document.querySelector('#stash-trigger');
 const stashTriggerLabel = document.querySelector('#stash-trigger-label');
 const stashView = document.querySelector('#stash-view');
 const stashViewStatus = document.querySelector('#stash-view-status');
+const stashSnapshotPicker = document.querySelector('#stash-snapshot-picker');
 const stashRestoreButton = document.querySelector('#stash-restore');
 const stashDiscardButton = document.querySelector('#stash-discard');
 const stashCloseButton = document.querySelector('#stash-close');
-const stashSnapshots = document.querySelector('#stash-snapshots');
 const stashFileCount = document.querySelector('#stash-file-count');
 const stashFiles = document.querySelector('#stash-files');
 const stashFileName = document.querySelector('#stash-file-name');
@@ -143,9 +143,9 @@ function requestBranchSwitchChoice(currentBranch, targetBranch) {
 
 stashTrigger.addEventListener('click', openBranchStashes);
 stashCloseButton.addEventListener('click', closeBranchStashes);
-stashSnapshots.addEventListener('click', (event) => {
-  const button = event.target.closest('.stash-snapshot[data-stash-hash]');
-  if (button) void selectBranchStash(button.dataset.stashPath, button.dataset.stashHash);
+stashSnapshotPicker.addEventListener('change', () => {
+  const option = stashSnapshotPicker.selectedOptions[0];
+  if (option) void selectBranchStash(option.dataset.stashPath, option.dataset.stashHash);
 });
 stashFiles.addEventListener('click', (event) => {
   const button = event.target.closest('.stash-file[data-stash-file]');
@@ -535,7 +535,7 @@ function resetWorktreeView() {
   stashDiffRevision += 1;
   closeBranchStashes(false);
   stashTrigger.hidden = true;
-  stashSnapshots.replaceChildren();
+  stashSnapshotPicker.replaceChildren();
   stashFiles.replaceChildren();
   stashDiffLines.replaceChildren();
   syncHistoryView();
@@ -1075,6 +1075,7 @@ function branchStashSelection(stash) {
 function updateStashActions() {
   const busy = writing || opening || manualFetch;
   stashTrigger.disabled = busy || branchChangeStashes.length === 0;
+  stashSnapshotPicker.disabled = busy || branchChangeStashes.length < 2;
   stashRestoreButton.disabled = busy || !selectedBranchStash;
   stashDiscardButton.disabled = busy || !selectedBranchStash;
 }
@@ -1123,7 +1124,7 @@ function openBranchStashes() {
   const currentKey = selectedBranchStash && stashKey(selectedBranchStash);
   selectedBranchStash = branchChangeStashes.find((stash) => stashKey(stash) === currentKey) ?? branchChangeStashes[0];
   renderBranchStashSnapshots();
-  stashSnapshots.querySelector('.stash-snapshot[aria-pressed="true"]')?.focus();
+  stashSnapshotPicker.focus();
   updateStashActions();
   if (!selectedStashFiles.length || selectedBranchStash.head !== selectedStashFilesHead) {
     void loadSelectedBranchStash();
@@ -1139,28 +1140,21 @@ function closeBranchStashes(returnFocus = true) {
 }
 
 function renderBranchStashSnapshots() {
-  stashSnapshots.replaceChildren();
+  stashSnapshotPicker.replaceChildren();
   const fragment = document.createDocumentFragment();
   for (const stash of branchChangeStashes) {
-    const item = document.createElement('li');
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'stash-snapshot';
-    button.dataset.stashPath = stash.path;
-    button.dataset.stashHash = stash.hash;
-    button.setAttribute('aria-pressed', String(stashKey(stash) === (selectedBranchStash && stashKey(selectedBranchStash))));
-    const title = document.createElement('strong');
-    title.textContent = `Cambios en ${stash.branch}`;
-    const metadata = document.createElement('small');
     const date = stash.createdAt ? stashDateTime.format(stash.createdAt * 1000) : '';
-    metadata.textContent = stash.group
-      ? [stash.worktreeName, stash.path, date].filter(Boolean).join('\n')
-      : date;
-    button.append(title, metadata);
-    item.append(button);
-    fragment.append(item);
+    const option = document.createElement('option');
+    option.value = JSON.stringify([stash.path, stash.hash]);
+    option.dataset.stashPath = stash.path;
+    option.dataset.stashHash = stash.hash;
+    option.textContent = [stash.branch, ...(stash.group ? [stash.worktreeName, stash.path] : []), date]
+      .filter(Boolean).join(' · ');
+    option.title = option.textContent;
+    option.selected = stashKey(stash) === (selectedBranchStash && stashKey(selectedBranchStash));
+    fragment.append(option);
   }
-  stashSnapshots.replaceChildren(fragment);
+  stashSnapshotPicker.replaceChildren(fragment);
 }
 
 async function selectBranchStash(path, hash) {
