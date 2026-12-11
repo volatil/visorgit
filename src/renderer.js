@@ -7,6 +7,7 @@ const branchSearch = document.querySelector('#branch-search');
 const branchOptions = document.querySelector('#branch-options');
 const branchEmpty = document.querySelector('#branch-empty');
 const branchRelativeTime = new Intl.RelativeTimeFormat('es', { numeric: 'always' });
+const stashDateTime = new Intl.DateTimeFormat('es', { dateStyle: 'medium', timeStyle: 'short' });
 const changesGroup = document.querySelector('#changes-group');
 const selectAllFiles = document.querySelector('#select-all-files');
 const fileSelectionLabel = document.querySelector('#file-selection-label');
@@ -20,8 +21,23 @@ const fetchButton = document.querySelector('#fetch');
 const fetchCount = document.querySelector('#fetch-count');
 const pushButton = document.querySelector('#push');
 const pendingCommits = document.querySelector('#pending-commits');
+const stashTrigger = document.querySelector('#stash-trigger');
+const stashTriggerLabel = document.querySelector('#stash-trigger-label');
+const stashView = document.querySelector('#stash-view');
+const stashViewStatus = document.querySelector('#stash-view-status');
+const stashRestoreButton = document.querySelector('#stash-restore');
+const stashDiscardButton = document.querySelector('#stash-discard');
+const stashCloseButton = document.querySelector('#stash-close');
+const stashSnapshots = document.querySelector('#stash-snapshots');
+const stashFileCount = document.querySelector('#stash-file-count');
+const stashFiles = document.querySelector('#stash-files');
+const stashFileName = document.querySelector('#stash-file-name');
+const stashDiffStatus = document.querySelector('#stash-diff-status');
+const stashDiffContent = document.querySelector('#stash-diff-content');
+const stashDiffLines = document.querySelector('#stash-diff-lines');
 const fileSelection = window.VisorGitFileSelection;
 const keyboardShortcuts = window.VisorGitKeyboardShortcuts;
+const diffView = window.VisorGitDiffView;
 const operationStatus = document.querySelector('#operation-status');
 const feedbackTimers = new WeakMap();
 const pushDialog = document.querySelector('#push-dialog');
@@ -61,7 +77,14 @@ const appDialogMessage = document.querySelector('#app-dialog-message');
 const appDialogDetail = document.querySelector('#app-dialog-detail');
 const appDialogCancel = document.querySelector('#app-dialog-cancel');
 const appDialogAccept = document.querySelector('#app-dialog-accept');
+const branchSwitchDialog = document.querySelector('#branch-switch-dialog');
+const branchSwitchForm = document.querySelector('#branch-switch-form');
+const branchSwitchLeaveTitle = document.querySelector('#branch-switch-leave-title');
+const branchSwitchBringTitle = document.querySelector('#branch-switch-bring-title');
+const branchSwitchCancel = document.querySelector('#cancel-branch-switch');
+const branchSwitchConfirm = document.querySelector('#confirm-branch-switch');
 let appDialogId;
+let pendingBranchSwitchChoice;
 
 appDialogCancel.addEventListener('click', () => appDialog.close());
 appDialogAccept.addEventListener('click', () => appDialog.close('accept'));
@@ -87,12 +110,63 @@ window.visorgit.onAppDialog(({ id, title, message, detail, action, cancelAction,
   (confirm ? appDialogCancel : appDialogAccept).focus();
 });
 
+branchSwitchCancel.addEventListener('click', () => branchSwitchDialog.close('cancel'));
+branchSwitchForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (!pendingBranchSwitchChoice) return;
+  const choice = branchSwitchForm.querySelector('input[name="branch-action"]:checked')?.value;
+  const resolve = pendingBranchSwitchChoice;
+  pendingBranchSwitchChoice = undefined;
+  branchSwitchDialog.close('switch');
+  resolve(choice === 'leave' || choice === 'bring' ? choice : null);
+});
+branchSwitchDialog.addEventListener('close', () => {
+  const resolve = pendingBranchSwitchChoice;
+  pendingBranchSwitchChoice = undefined;
+  resolve?.(null);
+});
+
+function requestBranchSwitchChoice(currentBranch, targetBranch) {
+  if (pendingBranchSwitchChoice) return Promise.resolve(null);
+  branchSwitchForm.reset();
+  branchSwitchLeaveTitle.textContent = currentBranch
+    ? `Dejar mis cambios en ${currentBranch}`
+    : 'Dejar mis cambios en la rama actual';
+  branchSwitchBringTitle.textContent = `Llevar mis cambios a ${targetBranch}`;
+  return new Promise((resolve) => {
+    pendingBranchSwitchChoice = resolve;
+    branchSwitchDialog.returnValue = '';
+    branchSwitchDialog.showModal();
+    branchSwitchConfirm.focus();
+  });
+}
+
+stashTrigger.addEventListener('click', openBranchStashes);
+stashCloseButton.addEventListener('click', closeBranchStashes);
+stashSnapshots.addEventListener('click', (event) => {
+  const button = event.target.closest('.stash-snapshot[data-stash-hash]');
+  if (button) void selectBranchStash(button.dataset.stashPath, button.dataset.stashHash);
+});
+stashFiles.addEventListener('click', (event) => {
+  const button = event.target.closest('.stash-file[data-stash-file]');
+  if (button && !button.disabled) void selectStashFile(button.dataset.stashFile);
+});
+stashRestoreButton.addEventListener('click', () => void restoreSelectedBranchStash());
+stashDiscardButton.addEventListener('click', () => void discardSelectedBranchStash());
+
 let worktreeSession;
 let refreshQueue = Promise.resolve();
 let savedRepositoriesRevision = 0;
 let savedWorktrees = [];
 let savedRepoGroups = [];
 let activeView;
+let branchChangeStashes = [];
+let selectedBranchStash;
+let selectedStashFiles = [];
+let selectedStashFilesHead;
+let selectedStashFile;
+let stashFilesRevision = 0;
+let stashDiffRevision = 0;
 let branchEntries = [];
 let branchListRevision = 0;
 let opening = false;
@@ -350,6 +424,10 @@ branch.addEventListener('keydown', (event) => {
   event.preventDefault();
   void openBranchPicker();
 });
+branchOptions.addEventListener('click', (event) => {
+  const button = event.target.closest('.branch-option[data-branch-name]');
+  if (button && !button.disabled) void switchBranchFromList(button);
+});
 branchSearch.addEventListener('input', renderBranchOptions);
 branchPicker.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || branchPopup.hidden) return;
@@ -448,6 +526,18 @@ function selectedSavedWorktree() {
 function resetWorktreeView() {
   worktreeSession = undefined;
   activeView = undefined;
+  branchChangeStashes = [];
+  selectedBranchStash = undefined;
+  selectedStashFiles = [];
+  selectedStashFilesHead = undefined;
+  selectedStashFile = undefined;
+  stashFilesRevision += 1;
+  stashDiffRevision += 1;
+  closeBranchStashes(false);
+  stashTrigger.hidden = true;
+  stashSnapshots.replaceChildren();
+  stashFiles.replaceChildren();
+  stashDiffLines.replaceChildren();
   syncHistoryView();
   rangeSelection = new Set();
   rangeAnchor = undefined;
@@ -685,6 +775,7 @@ function incomingDescription(behind) {
 function updateGitButtons() {
   const checkboxes = [...files.querySelectorAll('.commit-file')];
   const busy = writing || opening || manualFetch;
+  branch.disabled = busy || checkingRemote;
   const partial = partialCommitSelection();
   const lineButtons = diffLines.querySelectorAll('.diff-line-toggle');
   for (const button of lineButtons) button.disabled = busy;
@@ -727,6 +818,7 @@ function updateGitButtons() {
   if (!fetchButton.dataset.feedback && !fetchButton.dataset.operationError) {
     fetchButton.title = incoming ? incomingDescription(incoming) : 'Descargar e integrar cambios desde origin';
   }
+  updateStashActions();
 }
 
 function resetButtonFeedback(button) {
@@ -972,12 +1064,322 @@ function showWorktreeError(error = '') {
   errorMessage.hidden = !error;
 }
 
+function stashKey(stash) {
+  return `${stash.path}\0${stash.hash}`;
+}
+
+function branchStashSelection(stash) {
+  return { path: stash.path, branch: stash.branch, head: stash.head, hash: stash.hash };
+}
+
+function updateStashActions() {
+  const busy = writing || opening || manualFetch;
+  stashTrigger.disabled = busy || branchChangeStashes.length === 0;
+  stashRestoreButton.disabled = busy || !selectedBranchStash;
+  stashDiscardButton.disabled = busy || !selectedBranchStash;
+}
+
+function renderBranchStashAccess(members) {
+  branchChangeStashes = members.filter(({ error }) => !error).flatMap((member) =>
+    (member.stashes ?? []).map((stash) => ({
+      ...stash,
+      path: member.path,
+      worktreeName: member.name ?? null,
+      group: activeView?.type === 'group',
+    })));
+  stashTrigger.hidden = branchChangeStashes.length === 0;
+  stashTriggerLabel.textContent = `Cambios guardados (${branchChangeStashes.length})`;
+  if (!branchChangeStashes.length) {
+    closeBranchStashes(false);
+    selectedBranchStash = undefined;
+    selectedStashFiles = [];
+    selectedStashFilesHead = undefined;
+    selectedStashFile = undefined;
+    updateStashActions();
+    return;
+  }
+
+  if (!workspace.classList.contains('show-stashes')) return;
+  stashView.hidden = false;
+  const previousKey = selectedBranchStash && stashKey(selectedBranchStash);
+  const previousHead = selectedBranchStash?.head;
+  selectedBranchStash = branchChangeStashes.find((stash) => stashKey(stash) === previousKey) ?? branchChangeStashes[0];
+  renderBranchStashSnapshots();
+  if (!previousKey || previousKey !== stashKey(selectedBranchStash) || previousHead !== selectedBranchStash.head) {
+    void loadSelectedBranchStash();
+  } else {
+    renderBranchStashFiles();
+  }
+  stashTrigger.setAttribute('aria-expanded', 'true');
+  updateStashActions();
+}
+
+function openBranchStashes() {
+  if (!branchChangeStashes.length || opening || writing) return;
+  setRepositoryTab(changesTab);
+  workspace.classList.add('show-stashes');
+  stashView.hidden = false;
+  stashTrigger.setAttribute('aria-expanded', 'true');
+  const currentKey = selectedBranchStash && stashKey(selectedBranchStash);
+  selectedBranchStash = branchChangeStashes.find((stash) => stashKey(stash) === currentKey) ?? branchChangeStashes[0];
+  renderBranchStashSnapshots();
+  stashSnapshots.querySelector('.stash-snapshot[aria-pressed="true"]')?.focus();
+  updateStashActions();
+  if (!selectedStashFiles.length || selectedBranchStash.head !== selectedStashFilesHead) {
+    void loadSelectedBranchStash();
+  }
+}
+
+function closeBranchStashes(returnFocus = true) {
+  const wasOpen = workspace.classList.contains('show-stashes');
+  workspace.classList.remove('show-stashes');
+  stashView.hidden = true;
+  stashTrigger.setAttribute('aria-expanded', 'false');
+  if (returnFocus && wasOpen && !stashTrigger.hidden) stashTrigger.focus();
+}
+
+function renderBranchStashSnapshots() {
+  stashSnapshots.replaceChildren();
+  const fragment = document.createDocumentFragment();
+  for (const stash of branchChangeStashes) {
+    const item = document.createElement('li');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'stash-snapshot';
+    button.dataset.stashPath = stash.path;
+    button.dataset.stashHash = stash.hash;
+    button.setAttribute('aria-pressed', String(stashKey(stash) === (selectedBranchStash && stashKey(selectedBranchStash))));
+    const title = document.createElement('strong');
+    title.textContent = `Cambios en ${stash.branch}`;
+    const metadata = document.createElement('small');
+    const date = stash.createdAt ? stashDateTime.format(stash.createdAt * 1000) : '';
+    metadata.textContent = stash.group
+      ? [stash.worktreeName, stash.path, date].filter(Boolean).join('\n')
+      : date;
+    button.append(title, metadata);
+    item.append(button);
+    fragment.append(item);
+  }
+  stashSnapshots.replaceChildren(fragment);
+}
+
+async function selectBranchStash(path, hash) {
+  const stash = branchChangeStashes.find((entry) => entry.path === path && entry.hash === hash);
+  if (!stash) return;
+  const previous = selectedBranchStash && stashKey(selectedBranchStash);
+  selectedBranchStash = stash;
+  renderBranchStashSnapshots();
+  updateStashActions();
+  if (previous === stashKey(stash) && selectedStashFiles.length && selectedStashFilesHead === stash.head) return;
+  selectedStashFiles = [];
+  selectedStashFilesHead = undefined;
+  selectedStashFile = undefined;
+  stashFiles.replaceChildren();
+  stashDiffLines.replaceChildren();
+  stashDiffContent.hidden = true;
+  stashDiffStatus.hidden = true;
+  stashFileName.textContent = '';
+  void loadSelectedBranchStash();
+}
+
+async function loadSelectedBranchStash() {
+  if (!selectedBranchStash) return;
+  const stash = selectedBranchStash;
+  const key = stashKey(stash);
+  const session = worktreeSession;
+  const revision = ++stashFilesRevision;
+  selectedStashFiles = [];
+  selectedStashFilesHead = undefined;
+  selectedStashFile = undefined;
+  stashFiles.replaceChildren();
+  stashDiffLines.replaceChildren();
+  stashDiffContent.hidden = true;
+  stashDiffStatus.hidden = true;
+  stashFileName.textContent = '';
+  stashFileCount.textContent = 'Leyendo archivos guardados…';
+  stashViewStatus.textContent = `Cambios guardados en ${stash.branch}${stash.group ? ` · ${stash.worktreeName || stash.path}` : ''}`;
+  stashViewStatus.classList.remove('error');
+  try {
+    const result = await window.visorgit.readStashFiles(branchStashSelection(stash));
+    if (revision !== stashFilesRevision || session !== worktreeSession ||
+        !selectedBranchStash || stashKey(selectedBranchStash) !== key) return;
+    if (result.error) {
+      stashFileCount.textContent = result.error;
+      stashViewStatus.textContent = result.error;
+      stashViewStatus.classList.add('error');
+      return;
+    }
+    stashViewStatus.classList.remove('error');
+    selectedStashFiles = result.files ?? [];
+    selectedStashFilesHead = stash.head;
+    stashFileCount.textContent = selectedStashFiles.length === 1
+      ? '1 archivo guardado'
+      : `${selectedStashFiles.length} archivos guardados`;
+    renderBranchStashFiles();
+    const firstReadableFile = selectedStashFiles.find((file) => !file.unsupportedPath);
+    if (firstReadableFile) await selectStashFile(firstReadableFile.path);
+    else if (selectedStashFiles.length) {
+      stashDiffStatus.textContent = 'Git devolvió rutas que no se pueden mostrar en UTF-8.';
+      stashDiffStatus.classList.add('error');
+      stashDiffStatus.hidden = false;
+    }
+    else {
+      stashFileName.textContent = '';
+      stashDiffStatus.textContent = 'Este conjunto no contiene archivos.';
+      stashDiffStatus.hidden = false;
+    }
+  } catch {
+    if (revision === stashFilesRevision && session === worktreeSession) {
+      stashFileCount.textContent = 'No se pudieron leer los archivos guardados.';
+      stashViewStatus.textContent = 'No se pudieron leer los archivos guardados.';
+      stashViewStatus.classList.add('error');
+    }
+  }
+}
+
+function renderBranchStashFiles() {
+  stashFiles.replaceChildren();
+  for (const file of selectedStashFiles) {
+    const item = document.createElement('li');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'stash-file';
+    button.dataset.stashFile = file.path;
+    button.disabled = Boolean(file.unsupportedPath);
+    button.setAttribute('aria-pressed', String(selectedStashFile?.path === file.path));
+    const name = document.createElement('span');
+    name.className = 'stash-file-name';
+    name.textContent = file.path;
+    const icon = document.createElement('span');
+    const status = file.untracked || file.status.startsWith('A') ? 'added' : file.status.startsWith('D') ? 'deleted' : 'modified';
+    icon.className = `file-status-icon ${status}`;
+    icon.setAttribute('aria-hidden', 'true');
+    icon.title = { added: 'Agregado', deleted: 'Eliminado', modified: 'Modificado' }[status];
+    if (file.unsupportedPath) button.title = 'Git devolvió una ruta que no se puede representar en UTF-8.';
+    button.append(name, icon);
+    item.append(button);
+    stashFiles.append(item);
+  }
+}
+
+async function selectStashFile(path) {
+  const file = selectedStashFiles.find((entry) => entry.path === path);
+  if (!file || file.unsupportedPath || !selectedBranchStash) return;
+  selectedStashFile = file;
+  renderBranchStashFiles();
+  stashFileName.textContent = file.path;
+  stashDiffLines.replaceChildren();
+  stashDiffContent.hidden = true;
+  stashDiffStatus.textContent = 'Leyendo diff…';
+  stashDiffStatus.classList.remove('error');
+  stashDiffStatus.hidden = false;
+  const stash = selectedBranchStash;
+  const key = stashKey(stash);
+  const session = worktreeSession;
+  const revision = ++stashDiffRevision;
+  try {
+    const result = await window.visorgit.readStashDiff(branchStashSelection(stash), file.path);
+    if (revision !== stashDiffRevision || session !== worktreeSession || !selectedBranchStash ||
+        stashKey(selectedBranchStash) !== key || selectedStashFile?.path !== file.path) return;
+    if (result.error || result.message) {
+      stashDiffStatus.textContent = result.error ?? result.message;
+      stashDiffStatus.classList.toggle('error', Boolean(result.error));
+      return;
+    }
+    stashDiffContent.hidden = false;
+    stashDiffStatus.hidden = true;
+    stashDiffLines.replaceChildren(diffView.renderRows(result.hunks ?? []));
+  } catch {
+    if (revision === stashDiffRevision && session === worktreeSession) {
+      stashDiffStatus.textContent = 'No se pudo leer el diff guardado.';
+      stashDiffStatus.classList.add('error');
+    }
+  }
+}
+
+async function restoreSelectedBranchStash() {
+  if (!selectedBranchStash || writing || opening) return;
+  const stash = selectedBranchStash;
+  const session = worktreeSession;
+  writing = true;
+  updateStashActions();
+  updateSavedWorktreeButtons();
+  updateGitButtons();
+  stashViewStatus.textContent = 'Restaurando cambios…';
+  try {
+    const result = await window.visorgit.restoreStash(branchStashSelection(stash));
+    if (session !== worktreeSession) return;
+    if (result.error) {
+      await refreshWorktree();
+      if (workspace.classList.contains('show-stashes')) {
+        stashViewStatus.textContent = result.error;
+        stashViewStatus.classList.add('error');
+      } else showWorktreeError(result.error);
+      return;
+    }
+    closeBranchStashes(false);
+    setRepositoryTab(changesTab);
+    await refreshWorktree();
+    if (session !== worktreeSession) return;
+    if (result.conflicts?.length) {
+      showWorktreeError(`La restauración encontró conflictos en ${result.conflicts.length} archivo(s). El stash se conservó.`);
+    } else if (result.warning) showWorktreeError(result.warning);
+    else operationStatus.textContent = `Se restauraron los cambios guardados de ${stash.branch}.`;
+  } catch {
+    if (session === worktreeSession) {
+      stashViewStatus.textContent = 'No se pudieron restaurar los cambios guardados.';
+      stashViewStatus.classList.add('error');
+    }
+  } finally {
+    writing = false;
+    updateStashActions();
+    updateSavedWorktreeButtons();
+    updateGitButtons();
+  }
+}
+
+async function discardSelectedBranchStash() {
+  if (!selectedBranchStash || writing || opening) return;
+  const stash = selectedBranchStash;
+  const session = worktreeSession;
+  writing = true;
+  updateStashActions();
+  updateSavedWorktreeButtons();
+  updateGitButtons();
+  try {
+    const result = await window.visorgit.discardStash(branchStashSelection(stash));
+    if (session !== worktreeSession) return;
+    if (result.canceled) return;
+    if (result.error) {
+      await refreshWorktree();
+      if (workspace.classList.contains('show-stashes')) {
+        stashViewStatus.textContent = result.error;
+        stashViewStatus.classList.add('error');
+      } else showWorktreeError(result.error);
+      return;
+    }
+    await refreshWorktree();
+    if (session === worktreeSession) operationStatus.textContent = `Se descartaron los cambios guardados de ${stash.branch}.`;
+  } catch {
+    if (session === worktreeSession) {
+      stashViewStatus.textContent = 'No se pudieron descartar los cambios guardados.';
+      stashViewStatus.classList.add('error');
+    }
+  } finally {
+    writing = false;
+    updateStashActions();
+    updateSavedWorktreeButtons();
+    updateGitButtons();
+  }
+}
+
 function renderWorktree(result) {
   showWorktreeError();
   activeView = { type: 'worktree', members: [result] };
   syncHistoryView();
   renderPendingCommits();
   renderBranchIndicator([result]);
+  renderBranchStashAccess([result]);
   message.hidden = result.files.length > 0;
   message.textContent = 'El árbol de trabajo está limpio.';
 
@@ -1044,10 +1446,11 @@ function closeBranchPicker(returnFocus = false) {
 }
 
 async function openBranchPicker() {
-  if (branchPicker.hidden || !activeView?.members.length) return;
+  if (branchPicker.hidden || !activeView?.members.length || writing || opening || checkingRemote) return;
   branchSearch.value = '';
   branchEntries = null;
   branchOptions.replaceChildren();
+  branchEmpty.dataset.state = 'loading';
   branchEmpty.textContent = 'Cargando ramas…';
   branchEmpty.hidden = false;
   branchPopup.hidden = false;
@@ -1061,6 +1464,7 @@ async function openBranchPicker() {
     if (revision !== branchListRevision || branchPopup.hidden) return;
     if (result.error) {
       branchEntries = [];
+      branchEmpty.dataset.state = 'error';
       branchEmpty.textContent = result.error;
       return;
     }
@@ -1073,6 +1477,7 @@ async function openBranchPicker() {
   } catch {
     if (revision !== branchListRevision || branchPopup.hidden) return;
     branchEntries = [];
+    branchEmpty.dataset.state = 'error';
     branchEmpty.textContent = 'No se pudieron leer las ramas del proyecto.';
     branchEmpty.hidden = false;
   }
@@ -1104,7 +1509,7 @@ function renderBranchOptions() {
 
     if (error) {
       const item = document.createElement('li');
-      item.className = 'branch-option branch-option-error';
+      item.className = 'branch-option-error';
       item.textContent = error;
       branchOptions.append(item);
       count += 1;
@@ -1119,11 +1524,20 @@ function renderBranchOptions() {
 
       for (const item of section.branches) {
         const row = document.createElement('li');
-        row.className = 'branch-option';
-        if (item.current) {
-          row.classList.add('branch-option-current');
-          row.setAttribute('aria-current', 'true');
-        }
+        row.className = 'branch-option-container';
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'branch-option';
+        button.disabled = item.current;
+        button.dataset.path = member.path;
+        button.dataset.branchName = item.name;
+        button.dataset.branchKind = item.kind;
+        button.dataset.current = String(item.current);
+        button.dataset.currentBranch = member.branch ?? '';
+        button.dataset.currentHead = member.head ?? '';
+        button.dataset.gitExe = member.gitExe ?? '';
+        button.title = item.current ? 'Rama actual' : `Cambiar a ${item.name}`;
+        if (item.current) button.setAttribute('aria-current', 'true');
         const marker = document.createElement('span');
         marker.className = 'branch-option-marker';
         marker.textContent = item.current ? '✓' : '';
@@ -1134,7 +1548,8 @@ function renderBranchOptions() {
         const age = document.createElement('span');
         age.className = 'branch-option-age';
         age.textContent = formatBranchAge(item.updatedAt);
-        row.append(marker, name, age);
+        button.append(marker, name, age);
+        row.append(button);
         branchOptions.append(row);
         count += 1;
       }
@@ -1142,7 +1557,75 @@ function renderBranchOptions() {
   }
 
   branchEmpty.textContent = query ? 'No hay ramas que coincidan.' : 'Este proyecto todavía no tiene ramas.';
+  branchEmpty.dataset.state = 'empty';
   branchEmpty.hidden = count > 0;
+}
+
+async function switchBranchFromList(button) {
+  if (writing || opening || checkingRemote || button.disabled) return;
+  const session = worktreeSession;
+  const selection = {
+    path: button.dataset.path,
+    name: button.dataset.branchName,
+    kind: button.dataset.branchKind,
+    currentBranch: button.dataset.currentBranch || null,
+    currentHead: button.dataset.currentHead || null,
+    gitExe: button.dataset.gitExe,
+  };
+  writing = true;
+  updateSavedWorktreeButtons();
+  updateGitButtons();
+  branchEmpty.dataset.state = 'loading';
+  branchEmpty.textContent = `Cambiando a ${selection.name}…`;
+  branchEmpty.hidden = false;
+  for (const option of branchOptions.querySelectorAll('.branch-option')) option.disabled = true;
+
+  try {
+    let result = await window.visorgit.switchWorktreeBranch(selection);
+    if (session !== worktreeSession) return;
+    if (result.requiresChoice) {
+      const choice = await requestBranchSwitchChoice(selection.currentBranch, selection.name);
+      if (session !== worktreeSession) return;
+      if (!choice) {
+        closeBranchPicker();
+        branch.focus();
+        return;
+      }
+      selection.choice = choice;
+      result = await window.visorgit.switchWorktreeBranch(selection);
+      if (session !== worktreeSession) return;
+    }
+    if (result.error) {
+      if (result.worktreeUpdated || result.branchChanged) await refreshWorktree();
+      if (branchPopup.hidden) showWorktreeError(result.error);
+      else {
+        branchEmpty.dataset.state = 'error';
+        branchEmpty.textContent = result.error;
+        branchEmpty.hidden = false;
+      }
+      return;
+    }
+    if (selection.choice === 'bring' || result.warning) setRepositoryTab(changesTab);
+    await refreshWorktree();
+    if (session !== worktreeSession) return;
+    if (result.warning) showWorktreeError(result.warning);
+    operationStatus.textContent = selection.choice === 'leave'
+      ? `Los cambios quedaron guardados en ${selection.currentBranch || 'la rama actual'}; rama cambiada a ${result.branch}.`
+      : `Rama cambiada a ${result.branch}.`;
+    closeBranchPicker();
+  } catch {
+    branchEmpty.dataset.state = 'error';
+    branchEmpty.textContent = 'No se pudo cambiar de rama.';
+  } finally {
+    writing = false;
+    updateSavedWorktreeButtons();
+    updateGitButtons();
+    if (!branchPopup.hidden) {
+      for (const option of branchOptions.querySelectorAll('.branch-option')) {
+        option.disabled = option.dataset.current === 'true';
+      }
+    }
+  }
 }
 
 function branchSections(branches) {
@@ -1193,6 +1676,7 @@ function renderWorktreeGroup(groupName, members) {
   syncHistoryView();
   renderPendingCommits();
   renderBranchIndicator(members, true);
+  renderBranchStashAccess(members);
   message.hidden = true;
 
   const rows = document.createDocumentFragment();

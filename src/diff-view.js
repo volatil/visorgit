@@ -278,3 +278,5 @@ diffTabs.addEventListener('keydown', (event) => {
   tab.focus();
   tab.click();
 });
+
+window.VisorGitDiffView = Object.freeze({ renderRows: renderDiffRows });

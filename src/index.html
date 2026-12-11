@@ -28,6 +28,27 @@
     </form>
   </dialog>
 
+  <dialog id="branch-switch-dialog" class="rename-dialog branch-switch-dialog" aria-labelledby="branch-switch-title" aria-describedby="branch-switch-message">
+    <form id="branch-switch-form">
+      <h2 id="branch-switch-title">Cambiar de rama</h2>
+      <p id="branch-switch-message">Hay cambios en esta rama. ¿Qué quieres hacer con ellos?</p>
+      <fieldset class="branch-switch-options" aria-label="Qué hacer con los cambios">
+        <label>
+          <input type="radio" name="branch-action" value="leave" checked>
+          <span><strong id="branch-switch-leave-title"></strong><small>El trabajo en curso se guardará en esta rama para retomarlo más tarde.</small></span>
+        </label>
+        <label>
+          <input type="radio" name="branch-action" value="bring">
+          <span><strong id="branch-switch-bring-title"></strong><small>El trabajo en curso seguirá a la nueva rama.</small></span>
+        </label>
+      </fieldset>
+      <div class="rename-actions">
+        <button id="cancel-branch-switch" class="secondary-button" type="button">Cancelar</button>
+        <button id="confirm-branch-switch" type="submit">Cambiar de rama</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="app-dialog" class="rename-dialog" aria-labelledby="app-dialog-title" aria-describedby="app-dialog-message app-dialog-detail">
     <div class="app-dialog-content">
       <h2 id="app-dialog-title"></h2>
@@ -157,6 +178,11 @@
       <p id="error" class="message error" role="alert" hidden></p>
       <ul id="files" class="files" aria-labelledby="changes-title"></ul>
       <form id="commit-form" class="push-form">
+        <button id="stash-trigger" class="stash-trigger" type="button" aria-expanded="false" aria-controls="stash-view" hidden>
+          <span class="stash-trigger-icon" aria-hidden="true"></span>
+          <span id="stash-trigger-label">Cambios guardados</span>
+          <span class="stash-trigger-chevron" aria-hidden="true"></span>
+        </button>
         <div class="push-controls">
           <input id="commit-message" type="text" placeholder="Mensaje del commit" aria-label="Mensaje del commit" maxlength="500" required autocomplete="off">
           <button id="fetch" class="secondary-button" type="button" disabled>
@@ -215,6 +241,37 @@
           </div>
         </section>
       </div>
+    </section>
+    <section id="stash-view" class="stash-view" aria-label="Cambios guardados" hidden>
+      <header class="stash-view-header">
+        <div class="stash-view-title">
+          <h1>Cambios guardados</h1>
+          <p id="stash-view-status" role="status">Selecciona un conjunto guardado para revisar sus archivos.</p>
+        </div>
+        <div class="stash-view-actions">
+          <button id="stash-restore" type="button" disabled>Restaurar</button>
+          <button id="stash-discard" class="secondary-button" type="button" disabled>Descartar</button>
+          <button id="stash-close" class="secondary-button" type="button">Volver a Cambios</button>
+        </div>
+      </header>
+      <section class="stash-panel stash-snapshot-panel" aria-label="Conjuntos guardados">
+        <h2>Conjuntos</h2>
+        <ul id="stash-snapshots" class="stash-list"></ul>
+      </section>
+      <section class="stash-panel stash-file-panel" aria-label="Archivos del conjunto guardado">
+        <p id="stash-file-count" class="stash-panel-heading" role="status">Selecciona un conjunto guardado.</p>
+        <ul id="stash-files" class="stash-list"></ul>
+      </section>
+      <section class="stash-panel stash-diff-panel" aria-label="Diff del archivo guardado">
+        <h2 id="stash-file-name"></h2>
+        <div class="diff-panel">
+          <p id="stash-diff-status" class="message" role="status" hidden></p>
+          <table id="stash-diff-content" class="diff-content" aria-label="Diff del cambio guardado" hidden>
+            <thead><tr><th scope="col">Antes</th><th scope="col">Después</th><th scope="col">Código</th></tr></thead>
+            <tbody id="stash-diff-lines"></tbody>
+          </table>
+        </div>
+      </section>
     </section>
     <div id="workspace-splitter" class="workspace-splitter" role="separator" aria-orientation="vertical" aria-label="Ajustar ancho de la columna izquierda" aria-valuemin="225" aria-valuenow="340" aria-valuemax="700" tabindex="0"></div>
     <section id="details" class="details" aria-label="Cambios del archivo" hidden>

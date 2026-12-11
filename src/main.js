@@ -4,7 +4,7 @@ const { readFile, stat } = require('node:fs/promises');
 const { join, posix } = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { createAvatarLoader } = require('./github-avatar');
-const { openWorktree, readBranches, readDiff, readHistory, readCommitHistory, readHistoryCommitInfo, canDiscard, discardChanges, commitFiles, commitLines, fetchBranch, fetchAndPullWorktree, pushBranch, revertPendingCommit, revertHistoryCommit, absoluteFilePath, openInCode, desktopPath } = require('./worktree');
+const { openWorktree, readBranches, switchWorktreeBranch, readBranchChangeStashFiles, readBranchChangeStashDiff, restoreBranchChangeStash, discardBranchChangeStash, readDiff, readHistory, readCommitHistory, readHistoryCommitInfo, canDiscard, discardChanges, commitFiles, commitLines, fetchBranch, fetchAndPullWorktree, pushBranch, revertPendingCommit, revertHistoryCommit, absoluteFilePath, openInCode, desktopPath } = require('./worktree');
 const {
   addSavedWorktree,
   findSavedWorktreeGroup,
@@ -275,6 +275,136 @@ app.whenReady().then(async () => {
       ...await readBranches(worktree),
     })));
     return { results };
+  });
+
+  ipcMain.handle('worktree:switch-branch', async (event, selection) => {
+    if (!isAppWindow(event) || !selection || typeof selection.path !== 'string' ||
+        typeof selection.name !== 'string' || !selection.name || selection.name.length > 1024 || selection.name.includes('\0') ||
+        !['local', 'remote'].includes(selection.kind) ||
+        (selection.currentBranch !== null && typeof selection.currentBranch !== 'string') ||
+        (selection.currentHead !== null && (typeof selection.currentHead !== 'string' ||
+          !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(selection.currentHead))) ||
+        typeof selection.gitExe !== 'string' ||
+        (selection.choice !== undefined && !['leave', 'bring'].includes(selection.choice))) {
+      return { error: 'No se pudo cambiar a la rama seleccionada.' };
+    }
+    if (writing || discarding || fetching) return { error: 'Espera a que termine la operación en curso.' };
+    const worktree = activeWorktrees.get(selection.path);
+    if (!worktree) return { error: 'El worktree seleccionado ya no está disponible.' };
+    const active = activeSelection;
+
+    writing = true;
+    try {
+      const result = await switchWorktreeBranch(worktree, selection);
+      if (activeSelection !== active || !activeWorktrees.has(selection.path)) {
+        return { error: 'El repositorio activo cambió. Vuelve a seleccionarlo e inténtalo otra vez.' };
+      }
+      if (result.requiresChoice || result.unchanged) return result;
+      let worktreeUpdated = false;
+      if (result.updatedWorktree && !result.updatedWorktree.error) {
+        activeWorktrees.set(selection.path, { ...result.updatedWorktree, name: worktree.name ?? null });
+        worktreeUpdated = true;
+      }
+      if (result.branchChanged) {
+        const refreshed = await openWorktree(selection.path);
+        if (!refreshed.error) {
+          activeWorktrees.set(selection.path, { ...refreshed, name: worktree.name ?? null });
+          worktreeUpdated = true;
+        }
+      }
+      if (result.error) return { error: result.error, branchChanged: result.branchChanged, worktreeUpdated };
+      activeWorktrees.set(selection.path, { ...result, name: worktree.name ?? null });
+      const { path, branch, warning, conflicts, stash } = result;
+      return { path, branch, warning, conflicts, stash };
+    } finally {
+      writing = false;
+    }
+  });
+
+  function validBranchStashSelection(selection) {
+    return selection && typeof selection.path === 'string' && typeof selection.branch === 'string' &&
+      selection.branch.length > 0 && typeof selection.head === 'string' &&
+      /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(selection.head) && typeof selection.hash === 'string' &&
+      /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(selection.hash);
+  }
+
+  function selectedBranchStash(selection) {
+    if (!validBranchStashSelection(selection)) return undefined;
+    const worktree = activeWorktrees.get(selection.path);
+    if (!worktree || worktree.branch !== selection.branch || worktree.head !== selection.head ||
+        !worktree.stashes?.some((stash) => stash.hash === selection.hash && stash.branch === selection.branch)) return undefined;
+    return worktree;
+  }
+
+  ipcMain.handle('worktree:stash-files', async (event, selection) => {
+    if (!isAppWindow(event)) return { error: 'No se pudo leer el cambio guardado desde esta ventana.' };
+    const worktree = selectedBranchStash(selection);
+    if (!worktree) return { error: 'La rama cambió o el cambio guardado ya no está disponible. Actualiza la vista.' };
+    return readBranchChangeStashFiles(worktree, selection);
+  });
+
+  ipcMain.handle('worktree:stash-diff', async (event, selection, path) => {
+    if (!isAppWindow(event) || typeof path !== 'string') return { error: 'No se pudo leer el diff guardado desde esta ventana.' };
+    const worktree = selectedBranchStash(selection);
+    if (!worktree) return { error: 'La rama cambió o el cambio guardado ya no está disponible. Actualiza la vista.' };
+    return readBranchChangeStashDiff(worktree, selection, path);
+  });
+
+  ipcMain.handle('worktree:stash-restore', async (event, selection) => {
+    if (!isAppWindow(event) || !validBranchStashSelection(selection)) {
+      return { error: 'No se pudo restaurar el cambio guardado.' };
+    }
+    if (writing || discarding || fetching) return { error: 'Espera a que termine la operación en curso.' };
+    const worktree = selectedBranchStash(selection);
+    if (!worktree) return { error: 'La rama cambió o el cambio guardado ya no está disponible. Actualiza la vista.' };
+    const active = activeSelection;
+    writing = true;
+    try {
+      const result = await restoreBranchChangeStash(worktree, selection);
+      if (activeSelection !== active || !activeWorktrees.has(selection.path)) {
+        return { error: 'El repositorio activo cambió. Vuelve a seleccionarlo e inténtalo otra vez.' };
+      }
+      if (result.repo && !result.repo.error) {
+        activeWorktrees.set(selection.path, { ...result.repo, name: worktree.name ?? null });
+      }
+      const { conflicts, warning, error } = result;
+      return { conflicts, warning, error };
+    } finally {
+      writing = false;
+    }
+  });
+
+  ipcMain.handle('worktree:stash-discard', async (event, selection) => {
+    if (!isAppWindow(event) || !validBranchStashSelection(selection)) {
+      return { error: 'No se pudo descartar el cambio guardado.' };
+    }
+    if (writing || discarding || fetching) return { error: 'Espera a que termine la operación en curso.' };
+    const worktree = selectedBranchStash(selection);
+    if (!worktree) return { error: 'La rama cambió o el cambio guardado ya no está disponible. Actualiza la vista.' };
+    const active = activeSelection;
+    const request = latestOpen;
+    discarding = true;
+    try {
+      const confirmed = await showAppDialog({
+        title: 'Descartar cambios guardados',
+        message: 'Se eliminará este stash y no podrás recuperarlo desde Visor Git.',
+        detail: `${selection.branch}\n${worktree.name ? `${worktree.name}\n` : ''}${worktree.path}\n\n${selection.hash}`,
+        action: 'Descartar',
+        cancelAction: 'Cancelar',
+        confirm: true,
+      });
+      if (!confirmed) return { canceled: true };
+      if (latestOpen !== request || activeSelection !== active || selectedBranchStash(selection) !== worktree) {
+        return { error: 'El repositorio o el stash cambió. Actualiza la vista e inténtalo otra vez.' };
+      }
+      const result = await discardBranchChangeStash(worktree, selection);
+      if (result.repo && !result.repo.error) {
+        activeWorktrees.set(selection.path, { ...result.repo, name: worktree.name ?? null });
+      }
+      return { error: result.error };
+    } finally {
+      discarding = false;
+    }
   });
 
   ipcMain.handle('worktree:diff', (event, path, fileId, view, fingerprintOnly) => {

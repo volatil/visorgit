@@ -248,14 +248,159 @@ async function findStash(repo, hash) {
   return entries.find((entry) => entry.hash === hash);
 }
 
+function branchFromStashSubject(subject) {
+  const match = /^(?:On|WIP on) (.+?): (.+)$/.exec(subject ?? '');
+  return match?.[2].startsWith('Visor Git Cambio-Rama ') ? match[1] : undefined;
+}
+
+async function listBranchChangeStashes(repo, branch, head) {
+  if (!branch) return [];
+  const output = await git(repo, ['stash', 'list', '--format=%H%x00%gd%x00%gs%x00%ct']);
+  return output.toString('utf8').split('\n').filter(Boolean).flatMap((line) => {
+    const [hash, ref, subject, timestamp] = line.split('\0');
+    if (!hash || !ref || branchFromStashSubject(subject) !== branch) return [];
+    return [{
+      hash,
+      ref,
+      branch,
+      head,
+      createdAt: /^\d+$/.test(timestamp ?? '') ? Number(timestamp) : null,
+    }];
+  });
+}
+
+async function verifiedBranchChangeStash(repo, { hash, branch, head }) {
+  if (!isCommitHash(hash) || typeof branch !== 'string' || !branch || !isCommitHash(head)) return null;
+  let currentBranch;
+  let currentHead;
+  try {
+    [currentBranch, currentHead] = await Promise.all([
+      git(repo, ['symbolic-ref', '--quiet', '--short', 'HEAD'], true),
+      git(repo, ['rev-parse', '--verify', 'HEAD']),
+    ]);
+  } catch {
+    return null;
+  }
+  if (currentBranch.toString('utf8').trim() !== branch || currentHead.toString('utf8').trim() !== head) return null;
+  const entry = await findStash(repo, hash);
+  if (!entry || branchFromStashSubject(entry.subject) !== branch) return null;
+  return { ...repo, branch, head };
+}
+
+function decodeGitPath(bytes) {
+  const path = bytes.toString('utf8');
+  return { path, unsupportedPath: !bytes.equals(Buffer.from(path)) };
+}
+
+function parseStashNameStatus(output) {
+  const fields = output.toString('latin1').split('\0');
+  if (fields.at(-1) === '') fields.pop();
+  const files = [];
+  for (let index = 0; index < fields.length;) {
+    const status = fields[index++];
+    if (status?.startsWith('R') || status?.startsWith('C')) {
+      const original = Buffer.from(fields[index++] ?? '', 'latin1');
+      const target = Buffer.from(fields[index++] ?? '', 'latin1');
+      const decodedOriginal = decodeGitPath(original);
+      const decodedTarget = decodeGitPath(target);
+      files.push({
+        ...decodedTarget,
+        originalPath: decodedOriginal.path,
+        unsupportedPath: decodedOriginal.unsupportedPath || decodedTarget.unsupportedPath,
+        status,
+      });
+      continue;
+    }
+    const path = Buffer.from(fields[index++] ?? '', 'latin1');
+    files.push({ ...decodeGitPath(path), status });
+  }
+  return files;
+}
+
+async function readBranchChangeStashFiles(repo, selection) {
+  const current = await verifiedBranchChangeStash(repo, selection);
+  if (!current) return { error: 'La rama cambió o el cambio guardado ya no está disponible. Actualiza la vista.' };
+  try {
+    const output = await git(current, ['rev-list', '--parents', '-n', '1', selection.hash]);
+    const [commit, ...parents] = output.toString('utf8').trim().split(' ');
+    if (commit !== selection.hash || !parents[0]) return { error: 'El cambio guardado ya no está disponible.' };
+    const tracked = parseStashNameStatus(await git(current, [
+      'diff', '--name-status', '-z', '--find-renames', `${selection.hash}^1`, selection.hash, '--',
+    ]));
+    const untracked = [];
+    if (parents[2]) {
+      const names = (await git(current, ['ls-tree', '-r', '-z', '--name-only', `${selection.hash}^3`]))
+        .toString('latin1').split('\0');
+      if (names.at(-1) === '') names.pop();
+      for (const name of names) untracked.push({ ...decodeGitPath(Buffer.from(name, 'latin1')), status: 'A', untracked: true });
+    }
+    return { files: [...tracked, ...untracked] };
+  } catch (error) {
+    return { error: error.killed ? 'Git tardó demasiado en leer los archivos guardados.' : 'No se pudieron leer los archivos guardados.' };
+  }
+}
+
+async function readBranchChangeStashDiff(repo, selection, path) {
+  if (!isSafeRepoRelativePath(path)) return { error: 'La ruta del archivo no es válida.' };
+  const result = await readBranchChangeStashFiles(repo, selection);
+  if (result.error) return result;
+  const file = result.files.find((entry) => entry.path === path);
+  if (!file) return { error: 'El archivo ya no pertenece a este cambio guardado.' };
+  if (file.unsupportedPath) return { error: 'La ruta del archivo no se puede representar en UTF-8.' };
+  try {
+    const args = ['--patch', '--no-color', '--no-ext-diff', '--no-textconv', '--unified=3'];
+    let output;
+    if (file.untracked) {
+      output = await git(repo, [
+        'diff-tree', '--root', '--no-commit-id', '-r', ...args, `${selection.hash}^3`, '--', path,
+      ]);
+    } else {
+      const paths = [path];
+      if (file.originalPath && file.originalPath !== path) paths.push(file.originalPath);
+      output = await git(repo, [
+        'diff', ...args, '--find-renames', `${selection.hash}^1`, selection.hash, '--', ...paths,
+      ]);
+    }
+    const { hunks, binary } = parseDiff(output);
+    if (hunks.length) return { hunks };
+    return { message: binary ? 'Archivo binario. Git no ofrece un diff de texto.' : 'Este archivo no tiene cambios de texto en el stash.' };
+  } catch (error) {
+    return { error: error.killed ? 'Git tardó demasiado en leer el diff guardado.' : 'No se pudo leer el diff guardado.' };
+  }
+}
+
+async function discardBranchChangeStash(repo, selection) {
+  const current = await verifiedBranchChangeStash(repo, selection);
+  if (!current) return { error: 'La rama cambió o el cambio guardado ya no está disponible. Actualiza la vista.' };
+  try {
+    const stash = await findStash(current, selection.hash);
+    if (!stash || branchFromStashSubject(stash.subject) !== selection.branch) {
+      return { error: 'El cambio guardado ya no está disponible.' };
+    }
+    const currentHash = (await git(current, ['rev-parse', '--verify', stash.ref])).toString('utf8').trim();
+    if (currentHash !== selection.hash) return { error: 'La lista de stashes cambió. Actualiza la vista e inténtalo otra vez.' };
+    await git(current, ['stash', 'drop', stash.ref]);
+    const refreshed = await readWorktree(current);
+    return refreshed.error ? { error: 'El stash se descartó, pero no se pudo actualizar el worktree.' } : { repo: refreshed };
+  } catch (error) {
+    return { error: error.killed ? 'Git tardó demasiado en descartar el stash.' : 'No se pudo descartar el cambio guardado.' };
+  }
+}
+
+async function restoreBranchChangeStash(repo, selection) {
+  const current = await verifiedBranchChangeStash(repo, selection);
+  if (!current) return { error: 'La rama cambió o el cambio guardado ya no está disponible. Actualiza la vista.' };
+  return restoreWorktreeStash(current, selection.hash);
+}
+
 function untrackedStashConflicts(stderr) {
   return stderr.split(/\r?\n/)
     .map((line) => /^(.*) already exists, no checkout$/.exec(line)?.[1])
     .filter(Boolean);
 }
 
-async function createWorktreeStash(repo) {
-  const marker = `Visor Git Fetch-Pull ${randomUUID()}`;
+async function createWorktreeStash(repo, purpose = 'Fetch-Pull') {
+  const marker = `Visor Git ${purpose} ${randomUUID()}`;
   try {
     await git(repo, ['stash', 'push', '--include-untracked', '--message', marker], false, [], false);
   } catch {
@@ -308,6 +453,8 @@ async function restoreWorktreeStash(repo, hash) {
         return { repo: refreshed, warning: 'Los cambios se restauraron. El respaldo sigue en git stash porque la lista cambió durante la operación.' };
       }
       await git(repo, ['stash', 'drop', stash.ref], false, [], false);
+      const afterDrop = await readWorktree(repo);
+      if (!afterDrop.error) return { repo: afterDrop };
     }
   } catch {
     return { repo: refreshed, warning: 'Los cambios se restauraron. No se pudo quitar el respaldo de git stash.' };
@@ -452,8 +599,11 @@ async function readWorktree(repo, verifiedLocation) {
     const stdout = await git(repo, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all']);
     const status = parseStatus(stdout);
     for (const file of status.files) file.views = diffViews(file);
-    const push = await readPushState(repo, status).catch(() => null);
-    return { path, nativePath, gitExe, ...status, push };
+    const [push, stashes] = await Promise.all([
+      readPushState(repo, status).catch(() => null),
+      listBranchChangeStashes(repo, status.branch, status.head).catch(() => []),
+    ]);
+    return { path, nativePath, gitExe, ...status, push, stashes };
   } catch (error) {
     if (error.killed) return { error: 'Git tardó demasiado en leer los cambios.', normalizedPath: path };
     return { error: 'No se pudo leer el estado de Git en este árbol de trabajo.', normalizedPath: path };
@@ -502,6 +652,99 @@ async function readBranches(repo) {
   } catch (error) {
     return { error: error.killed ? 'Git tardó demasiado en listar las ramas.' : 'No se pudieron leer las ramas de Git.' };
   }
+}
+
+async function switchWorktreeBranch(repo, selection) {
+  let current = await openWorktree(repo.path);
+  if (current.error) return current;
+  if (current.branch !== selection.currentBranch || current.head !== selection.currentHead ||
+      (current.gitExe ?? '') !== selection.gitExe || current.branch !== repo.branch || current.head !== repo.head ||
+      (current.gitExe ?? '') !== (repo.gitExe ?? '')) {
+    return { error: 'La rama o el último commit cambió. Actualiza el repositorio e inténtalo de nuevo.' };
+  }
+
+  const available = await readBranches(current);
+  if (available.error) return available;
+  const target = available.branches.find(({ name, kind }) => name === selection.name && kind === selection.kind);
+  if (!target) return { error: 'La rama ya no está disponible. Actualiza la lista de ramas.' };
+  if (target.current) return { branch: current.branch, unchanged: true };
+
+  const hasChanges = current.files.length > 0;
+  if (hasChanges && current.files.some(({ conflict }) => conflict)) {
+    return { error: 'Resuelve los conflictos antes de guardar los cambios y cambiar de rama.' };
+  }
+  if (hasChanges && !selection.choice) {
+    return { requiresChoice: true, currentBranch: current.branch, targetBranch: target.name };
+  }
+  if (hasChanges && !['leave', 'bring'].includes(selection.choice)) {
+    return { error: 'Elige qué hacer con los cambios antes de cambiar de rama.' };
+  }
+
+  let stash;
+  if (hasChanges) {
+    stash = await createWorktreeStash(current, 'Cambio-Rama');
+    if (stash.error) {
+      const updatedWorktree = await openWorktree(current.path);
+      return { error: stash.error, updatedWorktree: updatedWorktree.error ? undefined : updatedWorktree };
+    }
+    if (stash.unchanged) {
+      const refreshed = await openWorktree(current.path);
+      if (refreshed.error) return refreshed;
+      if (refreshed.branch !== current.branch || refreshed.head !== current.head) {
+        return { error: 'La rama cambió mientras se guardaban los archivos. Actualiza el repositorio e inténtalo de nuevo.' };
+      }
+      if (refreshed.files.length) {
+        return { error: 'Los archivos cambiaron después de la confirmación. Vuelve a intentarlo.' };
+      }
+      current = refreshed;
+    }
+  }
+
+  try {
+    await git(current, selection.kind === 'remote'
+      ? ['switch', '--track', '--', target.name]
+      : ['switch', '--no-guess', '--', target.name]);
+  } catch (error) {
+    const switchError = error.killed
+      ? 'Git tardó demasiado en cambiar de rama.'
+      : 'Git no pudo cambiar de rama. Puede haber cambios locales que impiden el cambio o la rama estar abierta en otro worktree.';
+    if (!stash?.hash) return { error: switchError };
+
+    const restored = await restoreWorktreeStash(current, stash.hash);
+    const updatedWorktree = restored.repo ?? await openWorktree(current.path);
+    const restoration = restored.error
+      ? ` ${restored.error}`
+      : restored.conflicts
+        ? ` Los cambios quedaron en conflicto y el stash ${stash.hash.slice(0, 7)} se conservó.`
+        : restored.warning ? ` ${restored.warning}` : '';
+    return { error: `${switchError}${restoration}`, updatedWorktree: updatedWorktree.error ? undefined : updatedWorktree };
+  }
+
+  let switched = await openWorktree(current.path);
+  if (switched.error) {
+    return { error: 'La rama cambió, pero no se pudo volver a leer el worktree. Actualízalo para ver su estado.', branchChanged: true };
+  }
+  if (stash?.hash && selection.choice === 'bring') {
+    const restored = await restoreWorktreeStash(switched, stash.hash);
+    if (restored.repo) {
+      switched = restored.repo;
+      if (restored.conflicts) {
+        return {
+          ...switched,
+          warning: `La rama cambió, pero los archivos entraron en conflicto al trasladarlos. El stash ${stash.hash.slice(0, 7)} se conservó.`,
+          conflicts: restored.conflicts,
+          stash: stash.hash,
+        };
+      }
+      if (restored.warning) return { ...switched, warning: restored.warning };
+    } else if (restored.error) {
+      const refreshed = await openWorktree(switched.path);
+      if (!refreshed.error) switched = refreshed;
+      return { ...switched, warning: `${restored.error} El stash ${stash.hash.slice(0, 7)} se conservó.` };
+    }
+  }
+
+  return switched;
 }
 
 async function readDiff(repo, file, view, fingerprintOnly) {
@@ -995,6 +1238,11 @@ async function revertLatestCommit(worktree, selection, pendingOnly) {
 module.exports = {
   openWorktree,
   readBranches,
+  switchWorktreeBranch,
+  readBranchChangeStashFiles,
+  readBranchChangeStashDiff,
+  restoreBranchChangeStash,
+  discardBranchChangeStash,
   readDiff,
   readHistory,
   readCommitHistory,
