@@ -2,7 +2,7 @@
 
 Visor Git para Windows y Linux. Abre árboles de trabajo locales y muestra su rama y los archivos con cambios preparados, pendientes o sin seguimiento. En Windows también puede abrir repositorios de Ubuntu WSL.
 
-## Ejecutar7
+## Ejecutar6
 
 Instala Node.js 22.12 o superior, npm y Git. En Linux, Git debe estar disponible en el PATH y necesitas una sesión gráfica con las bibliotecas de escritorio de Electron. En Windows, instala Git para Windows. Si usas repositorios de WSL, instala Git en una distribución llamada `Ubuntu`.
 
