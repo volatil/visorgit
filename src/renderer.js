@@ -778,6 +778,7 @@ function resetWorktreeView() {
   pendingCommits.replaceChildren();
   pendingCommits.hidden = true;
   checkedFiles.clear();
+  clearSavedDiffLines();
   for (const button of [fetchButton, commitButton, pushButton]) resetButtonFeedback(button);
   operationStatus.textContent = '';
   resetDiff();
@@ -1018,15 +1019,15 @@ function updateGitButtons() {
   const busy = writing || opening || manualFetch;
   branch.disabled = busy || checkingRemote;
   updateCreateBranchButton();
+  rememberDiffLines();
   const partial = partialCommitSelection();
-  const lineButtons = diffLines.querySelectorAll('.diff-line-toggle');
-  for (const button of lineButtons) button.disabled = busy;
+  for (const button of diffLines.querySelectorAll('.diff-line-toggle')) button.disabled = busy;
   for (const checkbox of checkboxes) {
     checkbox.disabled = writing;
     const matches = partial && partial.path === checkbox.dataset.path && partial.id === checkbox.dataset.id;
     if (matches) {
       checkbox.dataset.lineSelection = '';
-      checkbox.checked = partial.lines.length === lineButtons.length;
+      checkbox.checked = partial.lines.length === savedDiffLines.total;
       checkbox.indeterminate = !checkbox.checked;
     } else if ('lineSelection' in checkbox.dataset) {
       delete checkbox.dataset.lineSelection;
@@ -1116,11 +1117,7 @@ function clearLineSelectionFor(checkboxes) {
     if (!('lineSelection' in checkbox.dataset)) continue;
     delete checkbox.dataset.lineSelection;
     checkbox.indeterminate = false;
-    diffSelection?.lines?.clear();
-    for (const button of diffLines.querySelectorAll('.diff-line-toggle[aria-pressed="true"]')) {
-      button.setAttribute('aria-pressed', 'false');
-      button.closest('td').classList.remove('diff-line-selected');
-    }
+    if (matchesSavedDiff(checkbox.dataset.path, checkbox.dataset.id)) clearSavedDiffLines();
   }
 }
 
@@ -1295,7 +1292,13 @@ commitForm.addEventListener('submit', (event) => {
     working: 'Creando commit local…',
     failure: 'No se pudo confirmar el resultado del commit. Revisa el estado de Git.',
     success: ({ branch }) => `Commit creado en ${branch}.`,
-    run: () => window.visorgit.commitFiles(selections, message),
+    run: async () => {
+      const result = await window.visorgit.commitFiles(selections, message);
+      if (partial && result.results?.some((entry) => entry.path === partial.path && !entry.error)) {
+        clearSavedDiffLines();
+      }
+      return result;
+    },
     clearMessage: true,
     afterSuccess: () => {
       if (partial && diffSelection?.worktreePath === partial.path && diffSelection.file.id === partial.id) {
@@ -2415,6 +2418,7 @@ function refreshWorktree() {
         if (activeView?.type === 'group') renderWorktreeGroup(result.groupName, result.members);
         else renderWorktree(result);
         void checkVisibleDiff();
+        await checkSavedDiffLines();
       }
     } catch {
       if (worktreeSession === session) showWorktreeError('No se pudo actualizar el árbol de trabajo.');
