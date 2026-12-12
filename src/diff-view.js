@@ -45,6 +45,19 @@ function setDiffLineChecked(button, checked) {
   button.closest('td').classList.toggle('diff-line-selected', checked);
 }
 
+function isWholeDiffFileChecked() {
+  return diffSelection && checkedFiles.has(fileSelectionKey(diffSelection.worktreePath, diffSelection.file.id));
+}
+
+function startEditingDiffLines() {
+  if (!isWholeDiffFileChecked()) return;
+  const { worktreePath, file, lines } = diffSelection;
+  for (const button of diffLines.querySelectorAll('.diff-line-toggle')) lines.add(button.dataset.lineId);
+  for (const checkbox of files.querySelectorAll('.commit-file:checked')) {
+    if (checkbox.dataset.path === worktreePath && checkbox.dataset.id === file.id) checkbox.checked = false;
+  }
+}
+
 diffLines.addEventListener('pointerdown', (event) => {
   const numberCell = event.target.closest('.line-number');
   if (!numberCell) return;
@@ -54,6 +67,7 @@ diffLines.addEventListener('pointerdown', (event) => {
   event.preventDefault();
   button.focus({ preventScroll: true });
   const cell = button.closest('td');
+  startEditingDiffLines();
   const checked = !diffSelection.lines.has(button.dataset.lineId);
   lineDrag = { pointerId: event.pointerId, row: cell.parentElement, column: cell.cellIndex, checked, lines: diffSelection.lines };
   setDiffLineChecked(button, checked);
@@ -136,18 +150,35 @@ function partialCommitSelection() {
 }
 
 function updateDiffLineSelection() {
+  const wholeFile = isWholeDiffFileChecked();
+  for (const cell of diffLines.querySelectorAll('[data-diff-line-changed]')) {
+    const button = cell.querySelector('.diff-line-toggle');
+    const marked = Boolean(wholeFile || (button && diffSelection?.lines?.has(button.dataset.lineId)));
+    cell.classList.toggle('diff-line-selected', marked);
+    button?.setAttribute('aria-pressed', String(marked));
+  }
   diffLineSelection.hidden = !diffSelection?.lines;
   const count = diffSelection?.lines?.size ?? 0;
-  diffLineSelection.textContent = count
-    ? `Líneas para el commit: ${count}. Este commit incluye solo estas líneas.`
-    : 'Marca las líneas que quieres incluir en el commit.';
+  if (wholeFile) diffLineSelection.textContent = 'Archivo completo incluido en el commit.';
+  else if (count) diffLineSelection.textContent = `Líneas para el commit: ${count}. Este commit incluye solo estas líneas.`;
+  else diffLineSelection.textContent = 'Marca las líneas que quieres incluir en el commit.';
 }
 
-function renderLineNumber(row, line, number, selectable) {
+function renderLineNumber(row, line, number, selectable, showTick) {
   const cell = row.insertCell();
   cell.className = 'line-number';
   cell.textContent = number ?? '';
-  if (!selectable) return;
+  if (!showTick && !selectable) return;
+
+  cell.dataset.diffLineChanged = '';
+  const tick = document.createElement('span');
+  tick.className = 'diff-line-tick';
+  tick.textContent = '✓';
+  tick.setAttribute('aria-hidden', 'true');
+  if (!selectable) {
+    cell.prepend(tick);
+    return;
+  }
 
   cell.classList.add('line-number-selectable');
   const id = line.kind === 'added' ? '+' + line.after : '-' + line.before;
@@ -157,12 +188,9 @@ function renderLineNumber(row, line, number, selectable) {
   button.dataset.lineId = id;
   button.textContent = number;
   button.setAttribute('aria-label', `Incluir línea ${number} ${line.kind === 'added' ? 'agregada' : 'eliminada'}`);
-  const tick = document.createElement('span');
-  tick.className = 'diff-line-tick';
-  tick.textContent = '✓';
-  tick.setAttribute('aria-hidden', 'true');
   button.addEventListener('click', (event) => {
     if (event.detail > 0 && event.pointerType === 'mouse') return;
+    startEditingDiffLines();
     setDiffLineChecked(button, !diffSelection.lines.has(id));
     updateGitButtons();
   });
@@ -222,7 +250,6 @@ function renderDiff(result) {
   }
 
   showDiffRows(diffLines, result.hunks, Boolean(diffSelection?.lines));
-  updateGitButtons();
 }
 
 const diffTables = new Map();
@@ -288,7 +315,8 @@ function showDiffRows(body, hunks, selectable = false) {
   function appendPair(before, after) {
     const row = document.createElement('tr');
     for (const [line, number] of [[before, before?.before], [after, after?.after]]) {
-      renderLineNumber(row, line, number, selectable && Boolean(line) && line.kind !== 'context');
+      const changed = Boolean(line) && line.kind !== 'context';
+      renderLineNumber(row, line, number, selectable && changed, body === diffLines && changed);
       renderLineSource(row, line);
       if (line) {
         row.cells[row.cells.length - 2].classList.add('diff-' + line.kind);
@@ -324,15 +352,15 @@ function showDiffRows(body, hunks, selectable = false) {
       for (const line of hunk.lines) {
         const row = document.createElement('tr');
         row.className = 'diff-' + line.kind;
-        renderLineNumber(row, line, line.before, selectable && line.kind === 'removed');
-        renderLineNumber(row, line, line.after, selectable && line.kind === 'added');
+        renderLineNumber(row, line, line.before, selectable && line.kind === 'removed', body === diffLines && line.kind === 'removed');
+        renderLineNumber(row, line, line.after, selectable && line.kind === 'added', body === diffLines && line.kind === 'added');
         renderLineSource(row, line);
         rows.append(row);
       }
     }
   }
   body.replaceChildren(rows);
-  if (selectable) updateGitButtons();
+  if (body === diffLines) updateGitButtons();
 }
 
 async function requestDiff(worktreePath, file, view, fingerprintOnly = false) {
