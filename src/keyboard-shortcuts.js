@@ -4,6 +4,7 @@ function handleKeyboardShortcut(event, {
   pushEnabled,
   onCommit,
   onPush,
+  onOpenProjects,
   onOpenProject,
 }) {
   if (!event.ctrlKey || event.altKey || event.metaKey) return false;
@@ -11,6 +12,12 @@ function handleKeyboardShortcut(event, {
     if (event.key?.toLowerCase() !== 'a') return false;
     event.preventDefault();
     if (!dialogOpen && !event.repeat) onOpenProject?.();
+    return true;
+  }
+
+  if (event.key?.toLowerCase() === 't') {
+    event.preventDefault();
+    if (!event.repeat && !dialogOpen) onOpenProjects?.();
     return true;
   }
 

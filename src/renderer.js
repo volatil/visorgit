@@ -472,11 +472,9 @@ savedRepoSearch.addEventListener('keydown', (event) => {
     event.preventDefault();
     closeSavedRepoPicker(true);
   } else if (event.key === 'ArrowDown') {
+    event.preventDefault();
     const first = savedRepoOptions.querySelector('[role="option"]');
-    if (first) {
-      event.preventDefault();
-      first.focus();
-    }
+    first?.focus();
   }
 });
 savedRepoOptions.addEventListener('click', (event) => {
@@ -495,6 +493,11 @@ savedRepoOptions.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') {
     event.preventDefault();
     closeSavedRepoPicker(true);
+    return;
+  }
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    current.click();
     return;
   }
   if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
@@ -946,6 +949,11 @@ document.addEventListener('keydown', (event) => {
     pushEnabled: !changesView.hidden && !pushButton.disabled,
     onCommit: () => commitButton.click(),
     onPush: () => pushButton.click(),
+    onOpenProjects: () => {
+      if (savedRepoTrigger.disabled) return;
+      if (savedRepoPopup.hidden) openSavedRepoPicker();
+      else savedRepoSearch.focus();
+    },
     onOpenProject: async () => {
       const path = repositoryActionPath();
       if (!path || opening || writing) return;

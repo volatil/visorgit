@@ -24,6 +24,7 @@ function createActions(options = {}) {
     pushEnabled: true,
     onCommit: () => calls.push('commit'),
     onPush: () => calls.push('push'),
+    onOpenProjects: () => calls.push('projects'),
     ...options,
   };
   return { calls, state };
@@ -47,6 +48,15 @@ test('Ctrl + P ejecuta la acción existente de Pushear', () => {
   assert.equal(event.prevented, true);
 });
 
+test('Ctrl + T abre el selector de proyectos y evita la acción predeterminada', () => {
+  const event = createEvent('T');
+  const { calls, state } = createActions();
+
+  assert.equal(handleKeyboardShortcut(event, state), true);
+  assert.deepEqual(calls, ['projects']);
+  assert.equal(event.prevented, true);
+});
+
 test('los atajos no ejecutan acciones deshabilitadas', () => {
   const commitEvent = createEvent('Enter');
   const pushEvent = createEvent('p');
@@ -61,13 +71,19 @@ test('los atajos no ejecutan acciones deshabilitadas', () => {
 
 test('los atajos se ignoran en diálogos y al mantener pulsada la combinación', () => {
   const dialogEvent = createEvent('p');
+  const projectDialogEvent = createEvent('t');
+  const projectRepeatEvent = createEvent('t', { repeat: true });
   const repeatEvent = createEvent('Enter', { repeat: true });
   const { calls, state } = createActions();
 
   handleKeyboardShortcut(dialogEvent, { ...state, dialogOpen: true });
+  handleKeyboardShortcut(projectDialogEvent, { ...state, dialogOpen: true });
+  handleKeyboardShortcut(projectRepeatEvent, state);
   handleKeyboardShortcut(repeatEvent, state);
   assert.deepEqual(calls, []);
   assert.equal(dialogEvent.prevented, true);
+  assert.equal(projectDialogEvent.prevented, true);
+  assert.equal(projectRepeatEvent.prevented, true);
   assert.equal(repeatEvent.prevented, true);
 });
 
@@ -77,6 +93,9 @@ test('ignora combinaciones que tienen otros modificadores', () => {
     createEvent('Enter', { shiftKey: true }),
     createEvent('p', { altKey: true }),
     createEvent('p', { metaKey: true }),
+    createEvent('t', { shiftKey: true }),
+    createEvent('t', { altKey: true }),
+    createEvent('t', { metaKey: true }),
   ];
   const { calls, state } = createActions();
 
