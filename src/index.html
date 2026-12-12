@@ -171,7 +171,14 @@
       <header class="toolbar">
         <div id="saved-repo-picker" class="saved-repo-picker">
           <button id="saved-repo-trigger" class="saved-repo-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="saved-repo-options" disabled>
-            <span id="saved-repo-label">Todavía no hay repositorios guardados</span>
+            <svg class="selector-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3.75 6.25h6l2 2h8.5v10.5H3.75z"></path>
+              <path d="M3.75 9.25h16.5"></path>
+            </svg>
+            <span class="selector-copy">
+              <span class="selector-heading">Repositorio actual</span>
+              <span id="saved-repo-label" class="selector-value">Todavía no hay repositorios guardados</span>
+            </span>
             <span class="saved-repo-chevron" aria-hidden="true"></span>
           </button>
           <div id="saved-repo-popup" class="saved-repo-popup" hidden>
@@ -185,8 +192,17 @@
         </select>
         <div id="branch-picker" class="branch-picker" hidden>
           <button id="branch" class="branch" type="button" aria-expanded="false" aria-controls="branch-popup">
-            <span id="branch-label">Rama</span>
-            <bdi id="branch-name"></bdi>
+            <svg class="selector-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="6" cy="5" r="2"></circle>
+              <circle cx="18" cy="7" r="2"></circle>
+              <circle cx="6" cy="19" r="2"></circle>
+              <path d="M6 7v10"></path>
+              <path d="M8 17a8 8 0 0 0 8-8V9"></path>
+            </svg>
+            <span class="selector-copy">
+              <span id="branch-label" class="selector-heading">Rama actual</span>
+              <bdi id="branch-name" class="selector-value"></bdi>
+            </span>
             <span class="branch-chevron" aria-hidden="true"></span>
           </button>
           <div id="branch-popup" class="branch-popup" role="region" aria-label="Lista de ramas" hidden>

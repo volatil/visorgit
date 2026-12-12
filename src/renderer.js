@@ -1505,8 +1505,8 @@ function renderBranchIndicator(members, grouped = false) {
   }
 
   const names = [...new Set(available.map(({ name }) => name))];
-  branchLabel.textContent = names.length > 1 ? 'Ramas' : 'Rama';
-  branchName.textContent = grouped ? names.join(' · ') : worktreeBranch(available[0].member);
+  branchLabel.textContent = grouped ? 'Ramas del grupo' : 'Rama actual';
+  branchName.textContent = grouped ? names.join(' · ') : names[0];
   branch.title = grouped
     ? available.map(({ member, name }) => `${member.name || member.path}\n${worktreeBranch(member)}`).join('\n\n')
     : `Rama ${worktreeBranch(available[0].member)}`;
