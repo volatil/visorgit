@@ -125,6 +125,25 @@ app.whenReady().then(async () => {
   }
 
   const cloneService = createCloneService();
+  ipcMain.handle('worktree:saved-status', async (event) => {
+    if (!isAppWindow(event)) return [];
+    const paths = savedWorktrees.map(({ path }) => path);
+    const statuses = [];
+    for (let start = 0; start < paths.length; start += 6) {
+      const batch = await Promise.all(paths.slice(start, start + 6).map(async (path) => {
+        const result = await openWorktree(path).catch(() => null);
+        if (!result?.files) return null;
+        return {
+          path,
+          dirty: result.files.length > 0,
+          outgoing: result.push?.publish === true || result.push?.ahead > 0,
+          incoming: result.push?.behind > 0,
+        };
+      }));
+      statuses.push(...batch.filter(Boolean));
+    }
+    return statuses;
+  });
   ipcMain.handle('worktree:visibility', async (event, path) => {
     if (!isAppWindow(event) || !savedWorktrees.some(saved => saved.path === path)) return null;
     try {

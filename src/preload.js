@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('visorgit', {
   chooseWorktreeFolder: (forClone) => ipcRenderer.invoke('worktree:choose-folder', forClone),
   listCloneRepositories: () => ipcRenderer.invoke('clone:list'),
   readWorktreeVisibility: (path) => ipcRenderer.invoke('worktree:visibility', path),
+  readSavedWorktreeStatuses: () => ipcRenderer.invoke('worktree:saved-status'),
   cloneRepository: (request) => ipcRenderer.invoke('clone:repository', request),
   openWorktree: (path) => ipcRenderer.invoke('worktree:open', path),
   openWorktreeGroup: (groupName) => ipcRenderer.invoke('worktree:open-group', groupName),

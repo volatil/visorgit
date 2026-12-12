@@ -384,6 +384,42 @@ function repositoryVisibilityIcon(restricted) {
 }
 
 const savedRepoVisibility = new Map();
+let savedRepoStatuses = new Map();
+let savedRepoStatusRequest = 0;
+
+function renderSavedRepoStatus(item) {
+  item.querySelector('.saved-repo-status')?.remove();
+  const status = savedRepoStatuses.get(item.dataset.savedRepoValue);
+  if (!status) return;
+  const indicators = document.createElement('span');
+  indicators.className = 'saved-repo-status';
+  const labels = [];
+  for (const [key, symbol, label] of [
+    ['outgoing', '↑', 'Commits pendientes de subir'],
+    ['incoming', '↓', 'Commits remotos pendientes de traer'],
+    ['dirty', '', 'Cambios sin commit'],
+  ]) {
+    if (!status[key]) continue;
+    const icon = document.createElement('span');
+    icon.className = 'saved-repo-status-' + key;
+    icon.textContent = symbol;
+    icon.title = label;
+    icon.setAttribute('aria-hidden', 'true');
+    labels.push(label);
+    indicators.append(icon);
+  }
+  const name = item.querySelector('.saved-repo-name').textContent;
+  item.setAttribute('aria-label', [item.dataset.savedRepoLabel || name, ...labels].join('. '));
+  if (labels.length) item.append(indicators);
+}
+
+async function refreshSavedRepoStatuses() {
+  const request = ++savedRepoStatusRequest;
+  const statuses = await window.visorgit.readSavedWorktreeStatuses().catch(() => null);
+  if (!statuses || request !== savedRepoStatusRequest) return;
+  savedRepoStatuses = new Map(statuses.map(status => [status.path, status]));
+  for (const item of savedRepoOptions.children) renderSavedRepoStatus(item);
+}
 
 function appendSavedRepoOption(value, label, { title, count, child = false, accessibleLabel }) {
   const item = document.createElement('li');
@@ -394,7 +430,10 @@ function appendSavedRepoOption(value, label, { title, count, child = false, acce
   item.tabIndex = 0;
   item.dataset.savedRepoValue = value;
   if (title) item.title = title;
-  if (accessibleLabel) item.setAttribute('aria-label', accessibleLabel);
+  if (accessibleLabel) {
+    item.dataset.savedRepoLabel = accessibleLabel;
+    item.setAttribute('aria-label', accessibleLabel);
+  }
   const name = document.createElement('span');
   name.className = 'saved-repo-name';
   name.textContent = label;
@@ -415,6 +454,7 @@ function appendSavedRepoOption(value, label, { title, count, child = false, acce
     item.append(total);
   }
   savedRepoOptions.append(item);
+  if (title) renderSavedRepoStatus(item);
 }
 
 function openSavedRepoPicker() {
@@ -424,6 +464,7 @@ function openSavedRepoPicker() {
   savedRepoSearch.value = '';
   renderSavedRepoOptions();
   savedRepoSearch.focus();
+  void refreshSavedRepoStatuses();
 }
 
 function closeSavedRepoPicker(returnFocus = false) {

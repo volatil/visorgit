@@ -238,6 +238,16 @@ form { max-width: 800px; }
 .saved-repo-name { min-width: 0; overflow-wrap: anywhere; }
 .repo-visibility-icon { width: 16px; height: 16px; margin-inline-end: 7px; vertical-align: -3px; }
 .saved-repo-count { flex: none; color: var(--muted); font: 11px 'Segoe UI', sans-serif; }
+.saved-repo-status { display: flex; flex: none; align-items: center; gap: 6px; }
+.saved-repo-status-outgoing, .saved-repo-status-incoming {
+  min-width: 24px;
+  border-radius: 999px;
+  background: #525e6c;
+  color: #fff;
+  text-align: center;
+  font: 14px/16px system-ui, sans-serif;
+}
+.saved-repo-status-dirty { width: 9px; height: 9px; margin-inline: 3px; border-radius: 50%; background: #3187ed; }
 .saved-repo-option:hover, .saved-repo-option[aria-selected='true'] { background: #28394f; }
 .saved-repo-option:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .saved-repo-empty { margin: 0; padding: 10px 12px 14px; color: var(--muted); font-size: 12px; }
