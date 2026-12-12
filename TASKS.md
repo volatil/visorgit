@@ -13,6 +13,9 @@
 
 ## Ideas por implementar
 
+- [ ] AI para generar commit
+- [ ] boton temporal para recargar la aplicacion
+
 ### Repositorios y flujo de trabajo
 
 - [ ] Clonar repositorios desde una URL y explicar errores de acceso o autenticación.
