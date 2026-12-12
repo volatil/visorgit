@@ -802,25 +802,36 @@ addSavedButton.addEventListener('click', async () => {
 
 removeSavedButton.addEventListener('click', async () => {
   const selection = menuWorktree();
-  if (selection?.type !== 'worktree') return;
+  if (selection?.type !== 'worktree' || opening || writing) return;
   const { path } = selection;
   const session = worktreeSession;
-  removeSavedButton.disabled = true;
+  repositoryActions.open = false;
+  closeSavedRepoPicker(true);
+  opening = true;
+  updateSavedWorktreeButtons();
+  updateGitButtons();
   try {
     const result = await window.visorgit.removeSavedWorktree(path);
     if (result.canceled) return;
-    showWorktreeError(result.error);
-    if (!result.error && worktreeSession === session && savedRepositories.value === path) {
+    const clearView = result.viewCleared && worktreeSession === session;
+    if (clearView) {
+      if (localStorage.getItem(lastRepositoryKey) === savedRepositories.value) localStorage.removeItem(lastRepositoryKey);
+      savedRepositories.value = '';
       resetWorktreeView();
       commitMessage.value = '';
       message.hidden = true;
-      if (localStorage.getItem(lastRepositoryKey) === path) localStorage.removeItem(lastRepositoryKey);
     }
-    if (result.repositories) renderSavedWorktrees(result.repositories);
+    if (!result.error && localStorage.getItem(lastRepositoryKey) === path) localStorage.removeItem(lastRepositoryKey);
+    if (result.repositories) {
+      savedRepoStatuses.delete(path);
+      savedRepoVisibility.delete(path);
+      renderSavedWorktrees(result.repositories);
+    }
+    showWorktreeError(result.error);
   } catch {
     showWorktreeError('No se pudo eliminar el repositorio de la lista.');
   } finally {
-    updateSavedWorktreeButtons();
+    finishWorktreeOpen();
   }
 });
 

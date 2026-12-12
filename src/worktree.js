@@ -105,6 +105,13 @@ async function desktopPath(path) {
   return stdout.toString('utf8').replace(/\n$/, '');
 }
 
+async function trashWslWorktree(path) {
+  if (!isWindows || normalizeWorktreePath(path) !== path || path === '/' || mountedWindowsPath(path)) {
+    throw new Error('Ruta de Ubuntu WSL no válida para la papelera.');
+  }
+  await runInWsl(['gio', 'trash', '--', path]);
+}
+
 async function git(repo, args, acceptChanges = false, environment = [], literalPathspecs = true) {
   const command = [
     '--no-optional-locks', ...(literalPathspecs ? ['--literal-pathspecs'] : []),
@@ -1664,6 +1671,7 @@ async function revertLatestCommit(worktree, selection, pendingOnly) {
 }
 
 module.exports = {
+  trashWslWorktree,
   cloneRepository,
   discoverGithubCredentials,
   openWorktree,

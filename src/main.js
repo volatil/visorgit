@@ -1,11 +1,11 @@
 const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net, protocol, shell } = require('electron');
 const { mkdirSync, writeFileSync } = require('node:fs');
-const { readFile, stat } = require('node:fs/promises');
-const { join, posix } = require('node:path');
+const { lstat, readFile, realpath, stat } = require('node:fs/promises');
+const { dirname, join, posix, resolve } = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { createAvatarLoader } = require('./github-avatar');
 const { createCloneService } = require('./clone-repositories');
-const { readGithubRepo } = require('./worktree');
+const { readGithubRepo, trashWslWorktree } = require('./worktree');
 const { openWorktree, readBranches, renameWorktreeBranch, deleteWorktreeBranch, switchWorktreeBranch, createWorktreeBranch, readBranchChangeStashFiles, readBranchChangeStashDiff, restoreBranchChangeStash, discardBranchChangeStash, readDiff, readHistory, readCommitHistory, readHistoryCommitInfo, readGithubHttpsCredential, canDiscard, discardChanges, commitFiles, commitLines, fetchBranch, fetchAndPullWorktree, pushBranch, revertPendingCommit, revertHistoryCommit, absoluteFilePath, openInCode, desktopPath } = require('./worktree');
 const {
   addSavedWorktree,
@@ -245,35 +245,60 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('worktree:remove-saved', async (event, path) => {
     if (!isAppWindow(event) || typeof path !== 'string') return { error: 'No se pudo quitar el repositorio guardado.' };
-    if (!savedWorktrees.some((worktree) => worktree.path === path)) return { repositories: savedWorktrees };
+    if (!savedWorktrees.some((worktree) => worktree.path === path)) {
+      return { error: 'El repositorio seleccionado ya no está en la lista.', repositories: savedWorktrees };
+    }
+    if (writing || discarding || fetching) return { error: 'Espera a que termine la operación de Git en curso.' };
 
-    const confirmed = await showAppDialog({
-      title: 'Remover repositorio',
-      message: '¿Quitar este repositorio de la lista?',
-      detail: `${path}\n\nLa carpeta y sus archivos se conservarán.`,
-      action: 'Remover repositorio',
-      confirm: true,
-    });
-    if (!confirmed) return { canceled: true };
-
-    const selection = activeSelection;
-    const previous = savedWorktrees;
-    const updated = removeSavedWorktree(savedWorktrees, path);
-    if (updated.length === savedWorktrees.length) return { repositories: savedWorktrees };
-
-    savedWorktrees = updated;
+    writing = true;
     try {
-      await persistSavedWorktrees();
-    } catch {
-      if (savedWorktrees === updated) savedWorktrees = previous;
-      return { error: 'No se pudo guardar el cambio en la lista de repositorios.', repositories: savedWorktrees };
+      const confirmed = await showAppDialog({
+        title: 'Remover repositorio',
+        message: '¿Mover el repositorio y todos sus archivos a la papelera?',
+        detail: `${path}\n\nTambién se moverán los cambios sin commit y los archivos sin seguimiento.`,
+        action: 'Mover a la papelera',
+        confirm: true,
+      });
+      if (!confirmed) return { canceled: true };
+
+      let folder;
+      try {
+        const worktree = await openWorktree(path);
+        if (worktree.error || worktree.path !== path) throw new Error('Repositorio inválido.');
+        folder = await desktopPath(path);
+        const canonical = await realpath(folder);
+        const comparable = (value) => process.platform === 'win32' ? resolve(value).toLowerCase() : resolve(value);
+        const metadata = await lstat(join(folder, '.git'));
+        if (dirname(canonical) === canonical || comparable(canonical) !== comparable(folder) ||
+            (!metadata.isDirectory() && !metadata.isFile())) throw new Error('Carpeta inválida.');
+      } catch {
+        return { error: 'No se pudo validar la carpeta del repositorio. Se conservó en la lista.' };
+      }
+
+      try {
+        if (process.platform === 'win32' && !/^[a-z]:[\\/]/i.test(folder)) await trashWslWorktree(path);
+        else await shell.trashItem(folder);
+      } catch {
+        return { error: 'No se pudo mover la carpeta a la papelera. Se conservó en la lista.' };
+      }
+
+      savedWorktrees = removeSavedWorktree(savedWorktrees, path);
+      const viewCleared = Boolean(activeSelection?.worktrees.some(worktree => worktree.path === path));
+      if (viewCleared) {
+        latestOpen += 1;
+        activeSelection = undefined;
+        activeWorktrees.clear();
+      }
+      const result = { repositories: savedWorktrees, viewCleared };
+      try {
+        await persistSavedWorktrees();
+      } catch {
+        result.error = 'La carpeta se movió a la papelera, pero no se pudo guardar el cambio en la lista.';
+      }
+      return result;
+    } finally {
+      writing = false;
     }
-    if (activeSelection === selection && selection?.type === 'worktree' && selection.worktrees[0]?.path === path) {
-      latestOpen += 1;
-      activeSelection = undefined;
-      activeWorktrees.clear();
-    }
-    return { repositories: savedWorktrees };
   });
 
   ipcMain.handle('worktree:rename-saved', async (event, path, name) => {
