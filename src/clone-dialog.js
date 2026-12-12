@@ -8,6 +8,8 @@
   const list = get('repositories');
   const status = get('status');
   const catalogStatus = get('catalog-status');
+  const addTrigger = get('add-trigger');
+  const addMenu = get('add-menu');
   let mode = 'github';
   let repositories = [];
   let selected;
@@ -22,6 +24,12 @@
     get('preview').textContent = parent && name
       ? 'Destino: ' + parent.replace(/[\\/]+$/, '') + separator + name : '';
     get('submit').disabled = busy || !source || !parent;
+  }
+
+  function closeAddMenu(returnFocus = false) {
+    addMenu.hidden = true;
+    addTrigger.setAttribute('aria-expanded', 'false');
+    if (returnFocus) addTrigger.focus();
   }
 
   function renderRepositories() {
@@ -94,11 +102,36 @@
     });
   });
   get('open').addEventListener('click', () => {
-    repositoryActions.open = false;
+    closeAddMenu();
+    closeSavedRepoPicker(true);
     status.textContent = '';
     dialog.showModal();
     (mode === 'github' ? search : url).focus();
     if (!repositories.length && mode === 'github') void refresh();
+  });
+  addTrigger.addEventListener('click', () => {
+    const open = addMenu.hidden;
+    addMenu.hidden = !open;
+    addTrigger.setAttribute('aria-expanded', String(open));
+  });
+  addTrigger.addEventListener('keydown', (event) => {
+    if (event.key !== 'ArrowDown' || !addMenu.hidden) return;
+    event.preventDefault();
+    addMenu.hidden = false;
+    addTrigger.setAttribute('aria-expanded', 'true');
+    addMenu.querySelector('button').focus();
+  });
+  addMenu.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeAddMenu(true);
+  });
+  document.addEventListener('pointerdown', (event) => {
+    if (!event.target.closest('.clone-add-control')) closeAddMenu();
+  });
+  get('add-existing').addEventListener('click', () => {
+    closeAddMenu();
   });
   tabs[0].addEventListener('click', () => {
     if (!repositories.length && !catalogStatus.textContent) void refresh();

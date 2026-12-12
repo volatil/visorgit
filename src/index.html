@@ -215,7 +215,16 @@
             <span class="saved-repo-chevron" aria-hidden="true"></span>
           </button>
           <div id="saved-repo-popup" class="saved-repo-popup" hidden>
-            <input id="saved-repo-search" class="saved-repo-search" type="search" placeholder="Buscar repositorios..." aria-label="Buscar repositorios guardados" autocomplete="off" spellcheck="false">
+            <div class="saved-repo-search-row">
+              <input id="saved-repo-search" class="saved-repo-search" type="search" placeholder="Buscar repositorios..." aria-label="Buscar repositorios guardados" autocomplete="off" spellcheck="false">
+              <div class="clone-add-control">
+                <button id="clone-add-trigger" class="secondary-button" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="clone-add-menu">Agregar</button>
+                <div id="clone-add-menu" class="clone-add-menu" hidden>
+                  <button id="clone-open" type="button">Clonar repositorio</button>
+                  <button id="clone-add-existing" type="button">Agregar repositorio existente</button>
+                </div>
+              </div>
+            </div>
             <ul id="saved-repo-options" class="saved-repo-options" role="listbox" aria-label="Repositorios guardados"></ul>
             <p id="saved-repo-empty" class="saved-repo-empty" hidden>No se encontraron repositorios.</p>
           </div>
@@ -250,8 +259,6 @@
         <details id="repository-actions">
           <summary aria-label="Acciones de repositorio y archivo" aria-controls="repository-menu"></summary>
           <ul id="repository-menu" class="repository-menu">
-            <li><button id="add-saved" type="button">Agregar repositorio</button></li>
-            <li><button id="clone-open" type="button">Clonar repositorio</button></li>
             <li><button id="rename-saved" type="button" disabled>Renombrar repositorio</button></li>
             <li class="menu-divider"><button data-file-action="copy-absolute" type="button" disabled>Copiar ruta de archivo</button></li>
             <li><button data-file-action="copy-relative" type="button" disabled>Copiar ruta relativa de archivo</button></li>

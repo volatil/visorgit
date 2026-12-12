@@ -26,6 +26,33 @@
 .clone-field { display: flex; align-items: center; gap: 8px; }
 .clone-field input { flex: 1; min-width: 0; }
 .clone-field button { flex: none; }
+.clone-add-control { position: relative; flex: none; }
+.clone-add-menu {
+  position: absolute;
+  z-index: 2;
+  top: calc(100% + 6px);
+  right: 0;
+  width: max-content;
+  min-width: 190px;
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  box-shadow: 0 8px 20px #0008;
+}
+.clone-add-menu[hidden] { display: none; }
+.clone-add-menu button {
+  display: block;
+  width: 100%;
+  min-height: 34px;
+  padding: 5px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  font-weight: 400;
+}
+.clone-add-menu button:hover { background: var(--raised); }
 .clone-repositories {
   max-height: min(29dvh, 270px);
   margin-block: 30px;
@@ -180,11 +207,13 @@ form { max-width: 800px; }
   box-shadow: 0 8px 20px #0008;
 }
 .saved-repo-popup[hidden] { display: none; }
+.saved-repo-popup:has(.clone-add-menu:not([hidden])) { overflow: visible; }
+.saved-repo-search-row { display: flex; flex: none; gap: 8px; padding: 8px; }
 .saved-repo-search {
-  flex: none;
-  width: calc(100% - 16px);
+  flex: 1;
+  min-width: 0;
   min-height: 36px;
-  margin: 8px;
+  margin: 0;
   font: 12px var(--mono);
 }
 .saved-repo-options {

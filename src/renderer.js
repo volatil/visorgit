@@ -82,7 +82,7 @@ const shortcutsDialog = document.querySelector('#shortcuts-dialog');
 const showShortcutsButton = document.querySelector('#show-shortcuts');
 const closeShortcutsButton = document.querySelector('#close-shortcuts');
 const fileActionButtons = repositoryMenu.querySelectorAll('[data-file-action]');
-const addSavedButton = document.querySelector('#add-saved');
+const addSavedButton = document.querySelector('#clone-add-existing');
 const renameSavedButton = document.querySelector('#rename-saved');
 const removeSavedButton = document.querySelector('#remove-saved');
 const renameDialog = document.querySelector('#rename-dialog');
@@ -400,7 +400,7 @@ function updateSavedWorktreeButtons() {
   const busy = opening || writing;
   const canEdit = !busy && selectedSavedWorktree()?.type === 'worktree';
   savedRepositories.disabled = busy || !savedWorktrees.length;
-  savedRepoTrigger.disabled = savedRepositories.disabled;
+  savedRepoTrigger.disabled = busy;
   addSavedButton.disabled = busy;
   renameSavedButton.disabled = !canEdit;
   removeSavedButton.disabled = !canEdit;
@@ -661,6 +661,7 @@ savedRepositories.addEventListener('change', () => {
 
 addSavedButton.addEventListener('click', async () => {
   if (opening || writing) return;
+  closeSavedRepoPicker(true);
   opening = true;
   updateSavedWorktreeButtons();
   updateGitButtons();
