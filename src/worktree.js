@@ -1,4 +1,4 @@
-const { execFile } = require('node:child_process');
+const { execFile, spawn } = require('node:child_process');
 const { createHash, randomUUID } = require('node:crypto');
 const { lstat, mkdir, mkdtemp, rm, stat, unlink, writeFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
@@ -123,6 +123,103 @@ async function git(repo, args, acceptChanges = false, environment = [], literalP
     if (acceptChanges && error.code === 1 && (error.stdout.length || !error.stderr.length)) return error.stdout;
     throw error;
   }
+}
+
+function githubCredentialPaths(commitUrl) {
+  const commit = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/commit\/(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.exec(commitUrl ?? '');
+  if (!commit) return [];
+  const path = `${commit[1]}/${commit[2]}`;
+  return [path, `${path}.git`];
+}
+
+function runWithInput(command, args, input, env) {
+  return new Promise((resolve) => {
+    let child;
+    let settled = false;
+    let overflow = false;
+    let timer;
+    const chunks = [];
+    let size = 0;
+    const clearChunks = () => {
+      for (const chunk of chunks) chunk.fill(0);
+      chunks.length = 0;
+      size = 0;
+    };
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      clearChunks();
+      resolve(result);
+    };
+
+    try {
+      child = spawn(command, args, { env, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+    } catch {
+      finish(null);
+      return;
+    }
+
+    timer = setTimeout(() => {
+      child.kill();
+      finish(null);
+    }, 5000);
+    child.stdout.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > 8192) {
+        overflow = true;
+        child.kill();
+      } else chunks.push(chunk);
+    });
+    child.stdin.on('error', () => {});
+    child.once('error', (error) => finish({ error }));
+    child.once('close', (code) => {
+      const output = code === 0 && !overflow ? Buffer.concat(chunks, size) : null;
+      finish(output ? { output } : null);
+    });
+    child.stdin.end(input);
+  });
+}
+
+function credentialToken(output) {
+  if (!Buffer.isBuffer(output)) return undefined;
+  const password = output.toString('utf8').split(/\r?\n/)
+    .find((line) => line.startsWith('password='))?.slice('password='.length);
+  output.fill(0);
+  return password && password.length <= 8192 && !/[\0\r\n]/.test(password) ? password : undefined;
+}
+
+async function readGitCredential(repo, path) {
+  const gitArgs = [
+    '--no-optional-locks', '--literal-pathspecs', '-c', 'core.fsmonitor=false',
+    '-c', 'credential.interactive=false', '-C', repo.nativePath ?? repo.path, 'credential', 'fill',
+  ];
+  const input = `protocol=https\nhost=github.com\npath=${path}\n\n`;
+  const environment = { ...process.env, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'Never' };
+  let result;
+
+  if (isWindows && !repo.nativePath) {
+    for (const launcher of wslLaunchers) {
+      result = await runWithInput(launcher, [
+        '-d', distribution, '--exec', 'env', 'LC_ALL=C', 'GIT_TERMINAL_PROMPT=0', 'GCM_INTERACTIVE=Never',
+        'git', ...gitArgs,
+      ], input, environment);
+      if (result?.error?.code !== 'ENOENT') break;
+    }
+  } else {
+    result = await runWithInput(repo.gitExe || 'git', gitArgs, input, environment);
+  }
+
+  return result?.output;
+}
+
+async function readGithubHttpsCredential(repo, commitUrl) {
+  if (!repo?.path) return undefined;
+  for (const path of githubCredentialPaths(commitUrl)) {
+    const token = credentialToken(await readGitCredential(repo, path));
+    if (token) return token;
+  }
+  return undefined;
 }
 
 function diffViews(file) {
@@ -1495,6 +1592,7 @@ module.exports = {
   readHistory,
   readCommitHistory,
   readHistoryCommitInfo,
+  readGithubHttpsCredential,
   canDiscard,
   discardChanges,
   canCommitFile,

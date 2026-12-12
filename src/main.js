@@ -4,7 +4,7 @@ const { readFile, stat } = require('node:fs/promises');
 const { join, posix } = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { createAvatarLoader } = require('./github-avatar');
-const { openWorktree, readBranches, renameWorktreeBranch, deleteWorktreeBranch, switchWorktreeBranch, createWorktreeBranch, readBranchChangeStashFiles, readBranchChangeStashDiff, restoreBranchChangeStash, discardBranchChangeStash, readDiff, readHistory, readCommitHistory, readHistoryCommitInfo, canDiscard, discardChanges, commitFiles, commitLines, fetchBranch, fetchAndPullWorktree, pushBranch, revertPendingCommit, revertHistoryCommit, absoluteFilePath, openInCode, desktopPath } = require('./worktree');
+const { openWorktree, readBranches, renameWorktreeBranch, deleteWorktreeBranch, switchWorktreeBranch, createWorktreeBranch, readBranchChangeStashFiles, readBranchChangeStashDiff, restoreBranchChangeStash, discardBranchChangeStash, readDiff, readHistory, readCommitHistory, readHistoryCommitInfo, readGithubHttpsCredential, canDiscard, discardChanges, commitFiles, commitLines, fetchBranch, fetchAndPullWorktree, pushBranch, revertPendingCommit, revertHistoryCommit, absoluteFilePath, openInCode, desktopPath } = require('./worktree');
 const {
   addSavedWorktree,
   findSavedWorktreeGroup,
@@ -854,7 +854,7 @@ app.whenReady().then(async () => {
     const session = latestOpen;
     const commit = await readHistoryCommitInfo(worktree, hash);
     if (session !== latestOpen || !commit.url) return null;
-    return loadAvatar(commit.url);
+    return loadAvatar(commit.url, () => readGithubHttpsCredential(worktree, commit.url));
   });
 
   ipcMain.handle('history:commit-menu', async (event, path, hash) => {

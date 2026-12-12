@@ -954,7 +954,7 @@ function clearLineSelectionFor(checkboxes) {
     diffSelection?.lines?.clear();
     for (const button of diffLines.querySelectorAll('.diff-line-toggle[aria-pressed="true"]')) {
       button.setAttribute('aria-pressed', 'false');
-      button.closest('tr').classList.remove('diff-line-selected');
+      button.closest('td').classList.remove('diff-line-selected');
     }
   }
 }
@@ -1365,7 +1365,7 @@ async function selectStashFile(path) {
     }
     stashDiffContent.hidden = false;
     stashDiffStatus.hidden = true;
-    stashDiffLines.replaceChildren(diffView.renderRows(result.hunks ?? []));
+    if (result.hunks) diffView.showRows(stashDiffLines, result.hunks);
   } catch {
     if (revision === stashDiffRevision && session === worktreeSession) {
       stashDiffStatus.textContent = 'No se pudo leer el diff guardado.';

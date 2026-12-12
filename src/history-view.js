@@ -32,6 +32,19 @@ let historyFileRevision = 0;
 let headerCommit;
 let avatarUrl;
 let copyTimer;
+let historyRowAvatarRequests = new WeakMap();
+let historyRowAvatarUrls = new WeakMap();
+let historyRowAvatarLoading = new WeakSet();
+const historyRowAvatars = new Set();
+const historyRowAvatarObserver = typeof IntersectionObserver === 'function'
+  ? new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      historyRowAvatarObserver.unobserve(entry.target);
+      void loadHistoryRowAvatar(entry.target);
+    }
+  }, { root: historyCommits, rootMargin: '100px' })
+  : null;
 
 function setRepositoryTab(tab) {
   const showingHistory = tab === historyTab;
@@ -73,6 +86,7 @@ function syncHistoryView() {
   commitRevision += 1;
   historyFileRevision += 1;
   historyOffset = 0;
+  clearHistoryRowAvatars();
   historyCommits.replaceChildren();
   moreHistory.hidden = true;
   historyDetail.hidden = true;
@@ -86,20 +100,27 @@ function syncHistoryView() {
   void loadHistoryPage();
 }
 
-function historyRow(label, caption, onClick) {
+function historyRow(label, caption, onClick, avatar) {
   const row = document.createElement('li');
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'history-row';
   button.setAttribute('aria-pressed', 'false');
+  const content = document.createElement('span');
+  content.className = 'history-row-content';
   const title = document.createElement('span');
   title.textContent = label;
-  button.append(title);
-  if (caption) {
+  content.append(title);
+  if (caption || avatar) {
+    const metadata = document.createElement('span');
+    metadata.className = 'history-row-meta';
+    if (avatar) metadata.append(avatar);
     const meta = document.createElement('small');
     meta.textContent = caption;
-    button.append(meta);
+    metadata.append(meta);
+    content.append(metadata);
   }
+  button.append(content);
   button.addEventListener('click', () => {
     button.closest('ul').querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
     button.setAttribute('aria-pressed', 'true');
@@ -107,6 +128,60 @@ function historyRow(label, caption, onClick) {
   });
   row.append(button);
   return row;
+}
+
+function authorInitials(author) {
+  return (author?.trim().split(/\s+/).slice(0, 2)
+    .map((word) => Array.from(word)[0]).join('') || '?').toLocaleUpperCase('es');
+}
+
+function createHistoryRowAvatar(repo, commit, revision) {
+  const avatar = document.createElement('span');
+  avatar.className = 'history-avatar history-row-avatar';
+  avatar.setAttribute('aria-hidden', 'true');
+  avatar.textContent = authorInitials(commit.author);
+  historyRowAvatarRequests.set(avatar, { repo, hash: commit.hash, revision });
+  historyRowAvatars.add(avatar);
+  if (historyRowAvatarObserver) historyRowAvatarObserver.observe(avatar);
+  else void loadHistoryRowAvatar(avatar);
+  return avatar;
+}
+
+async function loadHistoryRowAvatar(element) {
+  const selection = historyRowAvatarRequests.get(element);
+  if (!selection || historyRowAvatarLoading.has(element) || !element.isConnected) return;
+  historyRowAvatarLoading.add(element);
+  const avatar = await window.visorgit.readCommitAvatar(selection.repo, selection.hash).catch(() => null);
+  if (!avatar || !element.isConnected || selection.revision !== historyRevision ||
+      historyRowAvatarRequests.get(element) !== selection) return;
+
+  const url = URL.createObjectURL(new Blob([new Uint8Array(avatar.bytes)], { type: avatar.type }));
+  historyRowAvatarUrls.set(element, url);
+  const photo = document.createElement('img');
+  photo.alt = '';
+  photo.addEventListener('load', () => {
+    if (element.isConnected && selection.revision === historyRevision &&
+        historyRowAvatarRequests.get(element) === selection && historyRowAvatarUrls.get(element) === url) {
+      element.replaceChildren(photo);
+    } else URL.revokeObjectURL(url);
+  }, { once: true });
+  photo.addEventListener('error', () => {
+    URL.revokeObjectURL(url);
+    if (historyRowAvatarUrls.get(element) === url) historyRowAvatarUrls.delete(element);
+  }, { once: true });
+  photo.src = url;
+}
+
+function clearHistoryRowAvatars() {
+  historyRowAvatarObserver?.disconnect();
+  for (const element of historyRowAvatars) {
+    const url = historyRowAvatarUrls.get(element);
+    if (url) URL.revokeObjectURL(url);
+  }
+  historyRowAvatars.clear();
+  historyRowAvatarRequests = new WeakMap();
+  historyRowAvatarUrls = new WeakMap();
+  historyRowAvatarLoading = new WeakSet();
 }
 
 async function loadHistoryPage() {
@@ -125,7 +200,8 @@ async function loadHistoryPage() {
   const fragment = document.createDocumentFragment();
   for (const commit of result.commits) {
     const metadata = commitMetadata(commit);
-    const row = historyRow(commit.subject || '(Sin mensaje)', metadata, () => openHistoryCommit(path, commit));
+    const row = historyRow(commit.subject || '(Sin mensaje)', metadata,
+      () => openHistoryCommit(path, commit), createHistoryRowAvatar(path, commit, revision));
     row.addEventListener('contextmenu', (event) => {
       event.preventDefault();
       void window.visorgit.showCommitMenu(path, commit.hash).catch(() => {
@@ -141,9 +217,9 @@ async function loadHistoryPage() {
   moreHistory.hidden = !result.more;
 }
 
-function commitMetadata({ hash, author, date }) {
+function commitMetadata({ author, date }) {
   const formattedDate = Number.isFinite(Date.parse(date)) ? historyDate.format(new Date(date)) : '';
-  return [author, formattedDate, hash.slice(0, 8)].filter(Boolean).join(' · ');
+  return [author, formattedDate].filter(Boolean).join(' · ');
 }
 
 function clearHistoryAvatar() {
@@ -165,8 +241,7 @@ function renderCommitHeader(repo, commit) {
   clearTimeout(copyTimer);
   historyCopyStatus.textContent = '';
   clearHistoryAvatar();
-  historyAvatar.textContent = (commit.author?.trim().split(/\s+/).slice(0, 2)
-    .map((word) => Array.from(word)[0]).join('') || '?').toLocaleUpperCase('es');
+  historyAvatar.textContent = authorInitials(commit.author);
   void renderHistoryAvatar(headerCommit);
 }
 
@@ -258,5 +333,6 @@ function showHistoryDiff(result = {}) {
   historyDiffStatus.textContent = result.error || result.message || '';
   historyDiffStatus.hidden = !historyDiffStatus.textContent;
   historyDiffContent.hidden = !result.hunks;
-  historyDiffLines.replaceChildren(...(result.hunks ? [renderDiffRows(result.hunks)] : []));
+  if (result.hunks) window.VisorGitDiffView.showRows(historyDiffLines, result.hunks);
+  else historyDiffLines.replaceChildren();
 }

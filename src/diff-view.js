@@ -54,41 +54,40 @@ function updateDiffLineSelection() {
     : 'Marca las líneas que quieres incluir en el commit.';
 }
 
-function renderDiffLine(line, selectable = Boolean(diffSelection?.lines)) {
-  const row = document.createElement('tr');
-  row.className = `diff-${line.kind}`;
-  for (const number of [line.before, line.after]) {
-    const cell = row.insertCell();
-    cell.className = 'line-number';
-    cell.textContent = number ?? '';
-  }
-  if (selectable && line.kind !== 'context') {
-    const id = line.kind === 'added' ? '+' + line.after : '-' + line.before;
-    const cell = row.cells[line.kind === 'added' ? 1 : 0];
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'diff-line-toggle';
-    button.textContent = line.after ?? line.before;
-    button.setAttribute('aria-label', `Incluir línea ${button.textContent} ${line.kind === 'added' ? 'agregada' : 'eliminada'}`);
-    button.setAttribute('aria-pressed', 'false');
-    button.addEventListener('click', () => {
-      if (diffSelection.lines.has(id)) diffSelection.lines.delete(id);
-      else diffSelection.lines.add(id);
-      const selected = diffSelection.lines.has(id);
-      button.setAttribute('aria-pressed', String(selected));
-      row.classList.toggle('diff-line-selected', selected);
-      updateGitButtons();
-    });
-    const tick = document.createElement('span');
-    tick.className = 'diff-line-tick';
-    tick.textContent = '✓';
-    tick.setAttribute('aria-hidden', 'true');
-    cell.replaceChildren(button);
-    row.cells[0].prepend(tick);
-  }
+function renderLineNumber(row, line, number, selectable) {
+  const cell = row.insertCell();
+  cell.className = 'line-number';
+  cell.textContent = number ?? '';
+  if (!selectable) return;
 
+  const id = line.kind === 'added' ? '+' + line.after : '-' + line.before;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'diff-line-toggle';
+  button.textContent = number;
+  button.setAttribute('aria-label', `Incluir línea ${number} ${line.kind === 'added' ? 'agregada' : 'eliminada'}`);
+  const tick = document.createElement('span');
+  tick.className = 'diff-line-tick';
+  tick.textContent = '✓';
+  tick.setAttribute('aria-hidden', 'true');
+  function sync() {
+    const selected = diffSelection.lines.has(id);
+    button.setAttribute('aria-pressed', String(selected));
+    cell.classList.toggle('diff-line-selected', selected);
+  }
+  button.addEventListener('click', () => {
+    if (!diffSelection.lines.delete(id)) diffSelection.lines.add(id);
+    sync();
+    updateGitButtons();
+  });
+  cell.replaceChildren(tick, button);
+  sync();
+}
+
+function renderLineSource(row, line) {
   const cell = row.insertCell();
   cell.className = 'line-source';
+  if (!line) return;
   const sign = document.createElement('span');
   sign.className = 'line-sign';
   sign.setAttribute('aria-hidden', 'true');
@@ -111,7 +110,6 @@ function renderDiffLine(line, selectable = Boolean(diffSelection?.lines)) {
     code.append(note);
   }
   cell.append(sign, code);
-  return row;
 }
 
 function renderDiff(result) {
@@ -126,22 +124,118 @@ function renderDiff(result) {
     return;
   }
 
-  diffLines.replaceChildren(renderDiffRows(result.hunks, Boolean(diffSelection?.lines)));
+  showDiffRows(diffLines, result.hunks, Boolean(diffSelection?.lines));
   updateGitButtons();
 }
 
-function renderDiffRows(hunks, selectable = false) {
+const diffTables = new Map();
+let diffLayout = localStorage.getItem('visorgit-diff-layout') === 'split' ? 'split' : 'inline';
+
+for (const table of document.querySelectorAll('.diff-content')) {
+  const controls = document.createElement('div');
+  controls.className = 'diff-layout-controls';
+  controls.setAttribute('role', 'group');
+  controls.setAttribute('aria-label', 'Vista del diff');
+  for (const [layout, label] of [['split', 'Lado a lado'], ['inline', 'En línea']]) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    button.dataset.layout = layout;
+    button.addEventListener('click', () => {
+      if (diffLayout === layout) return;
+      diffLayout = layout;
+      localStorage.setItem('visorgit-diff-layout', layout);
+      for (const [body, state] of diffTables) {
+        if (!body.closest('table').hidden && body.childElementCount) {
+          showDiffRows(body, state.hunks, state.selectable);
+        }
+      }
+    });
+    controls.append(button);
+  }
+  const panel = table.parentElement;
+  panel.before(controls);
+  diffTables.set(table.tBodies[0], { controls });
+}
+
+function showDiffRows(body, hunks, selectable = false) {
+  const state = diffTables.get(body);
+  Object.assign(state, { hunks, selectable });
+  const table = body.closest('table');
+  const split = diffLayout === 'split';
+  table.classList.toggle('diff-split', split);
+  table.querySelector('colgroup')?.remove();
+  if (split) {
+    const columns = document.createElement('colgroup');
+    for (let index = 0; index < 4; index += 1) {
+      const column = document.createElement('col');
+      if (index % 2 === 0) column.className = 'diff-number-column';
+      columns.append(column);
+    }
+    table.tHead.before(columns);
+  }
+  for (const button of state.controls.children) {
+    button.setAttribute('aria-pressed', String(button.dataset.layout === diffLayout));
+  }
+  const heading = table.tHead.rows[0];
+  heading.replaceChildren();
+  for (const label of split ? ['Antes', 'Después'] : ['Antes', 'Después', 'Código']) {
+    const th = document.createElement('th');
+    th.scope = 'col';
+    th.colSpan = split ? 2 : 1;
+    th.textContent = label;
+    heading.append(th);
+  }
+
   const rows = document.createDocumentFragment();
+  function appendPair(before, after) {
+    const row = document.createElement('tr');
+    for (const [line, number] of [[before, before?.before], [after, after?.after]]) {
+      renderLineNumber(row, line, number, selectable && Boolean(line) && line.kind !== 'context');
+      renderLineSource(row, line);
+      if (line) {
+        row.cells[row.cells.length - 2].classList.add('diff-' + line.kind);
+        row.cells[row.cells.length - 1].classList.add('diff-' + line.kind);
+      }
+    }
+    rows.append(row);
+  }
   for (const hunk of hunks) {
     const header = document.createElement('tr');
     header.className = 'diff-hunk';
     const cell = header.insertCell();
-    cell.colSpan = 3;
+    cell.colSpan = split ? 4 : 3;
     cell.textContent = hunk.header;
     rows.append(header);
-    for (const line of hunk.lines) rows.append(renderDiffLine(line, selectable));
+    if (split) {
+      let before = [];
+      let after = [];
+      function flush() {
+        for (let i = 0; i < Math.max(before.length, after.length); i += 1) appendPair(before[i], after[i]);
+        before = [];
+        after = [];
+      }
+      for (const line of hunk.lines) {
+        if (line.kind === 'context') {
+          flush();
+          appendPair(line, line);
+        } else if (line.kind === 'removed') before.push(line);
+        else after.push(line);
+      }
+      flush();
+    } else {
+      for (const line of hunk.lines) {
+        const row = document.createElement('tr');
+        row.className = 'diff-' + line.kind;
+        renderLineNumber(row, line, line.before, selectable && line.kind === 'removed');
+        renderLineNumber(row, line, line.after, selectable && line.kind === 'added');
+        renderLineSource(row, line);
+        rows.append(row);
+      }
+    }
   }
-  return rows;
+  body.replaceChildren(rows);
+  if (selectable) updateGitButtons();
 }
 
 async function requestDiff(worktreePath, file, view, fingerprintOnly = false) {
@@ -279,4 +373,4 @@ diffTabs.addEventListener('keydown', (event) => {
   tab.click();
 });
 
-window.VisorGitDiffView = Object.freeze({ renderRows: renderDiffRows });
+window.VisorGitDiffView = Object.freeze({ showRows: showDiffRows });
