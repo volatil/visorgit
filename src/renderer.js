@@ -2456,7 +2456,20 @@ files.addEventListener('contextmenu', (event) => {
   const row = event.target.closest('.file-select');
   if (!row) return;
   event.preventDefault();
-  void window.visorgit.showFileMenu(row.dataset.worktreePath, row.dataset.fileId).catch(() => {
+  const target = { path: row.dataset.worktreePath, fileId: row.dataset.fileId };
+  const selectedByKey = new Map();
+  for (const fileRow of files.querySelectorAll('.file-row')) {
+    const fileButton = fileRow.querySelector('.file-select');
+    const checkbox = fileRow.querySelector('.commit-file');
+    if (!fileButton || !(checkbox?.checked || checkbox?.indeterminate || fileButton.classList.contains('range-selected'))) continue;
+    const selection = { path: fileButton.dataset.worktreePath, fileId: fileButton.dataset.fileId };
+    selectedByKey.set(fileSelectionKey(selection.path, selection.fileId), selection);
+  }
+  const selectedFiles = [...selectedByKey.values()];
+  const includesTarget = selectedFiles.some((selection) =>
+    selection.path === target.path && selection.fileId === target.fileId);
+  void window.visorgit.showFileMenu(target.path, target.fileId, undefined,
+    includesTarget ? selectedFiles : [target]).catch(() => {
     showWorktreeError('No se pudo abrir el menú del archivo.');
   });
 });

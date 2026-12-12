@@ -1058,53 +1058,83 @@ app.whenReady().then(async () => {
     if (error) throw new Error(error);
   }
 
-  async function confirmDiscard(session, path, fileId) {
+  async function confirmDiscard(session, selections) {
     if (discarding || writing || session !== latestOpen) return;
-    const active = activeWorktrees.get(path);
-    const file = active?.files.find(({ id }) => id === fileId);
-    if (!active || !canDiscard(active, file)) return;
+    const targets = selections.map(({ path, fileId }) => {
+      const worktree = activeWorktrees.get(path);
+      const file = worktree?.files.find(({ id }) => id === fileId);
+      return worktree && canDiscard(worktree, file) ? { worktree, file, path, fileId } : null;
+    });
+    if (!targets.length || targets.some((target) => !target)) return;
 
     discarding = true;
-    let result;
+    let errors = [];
     try {
+      const [first] = targets;
+      const multiple = targets.length > 1;
+      const detail = multiple
+        ? `${targets.slice(0, 8).map(({ file, worktree }) => worktree.name ? `${file.path} (${worktree.name})` : file.path).join('\n')}${targets.length > 8 ? `\n… y ${targets.length - 8} más` : ''}\n\nLos cambios preparados y pendientes se perderán. Los archivos sin seguimiento se eliminarán.`
+        : `${first.file.path}\n\n${first.file.untracked
+          ? 'Se eliminará del disco y Git no tiene una versión para restaurarlo.'
+          : first.file.conflict
+            ? 'Se quitará el conflicto y se perderán los cambios de este archivo que no estén en HEAD. El stash de respaldo, si existe, se conservará.'
+            : 'Se restaurará la versión del último commit. Se perderán sus cambios preparados y pendientes.'}`;
       const confirmed = await showAppDialog({
         title: 'Descartar cambios',
-        message: file.untracked
-          ? '¿Eliminar este archivo sin seguimiento?'
-          : file.conflict
-            ? '¿Descartar el conflicto y restaurar la versión actual de HEAD?'
-            : '¿Descartar los cambios de este archivo?',
-        detail: `${file.path}\n\n${file.untracked
-          ? 'Se eliminará del disco y Git no tiene una versión para restaurarlo.'
-          : file.conflict
-            ? 'Se quitará el conflicto y se perderán los cambios de este archivo que no estén en HEAD. El stash de respaldo, si existe, se conservará.'
-            : 'Se restaurará la versión del último commit. Se perderán sus cambios preparados y pendientes.'}`,
-        action: file.untracked ? 'Eliminar archivo' : 'Descartar cambios',
+        message: multiple
+          ? `¿Descartar los cambios de los ${targets.length} archivos seleccionados?`
+          : first.file.untracked
+            ? '¿Eliminar este archivo sin seguimiento?'
+            : first.file.conflict
+              ? '¿Descartar el conflicto y restaurar la versión actual de HEAD?'
+              : '¿Descartar los cambios de este archivo?',
+        detail,
+        action: multiple ? 'Descartar todos' : first.file.untracked ? 'Eliminar archivo' : 'Descartar cambios',
         confirm: true,
       });
       if (!confirmed || session !== latestOpen) return;
 
-      const current = await openWorktree(path);
-      if (session !== latestOpen) return;
-      if (current.error) result = current;
-      else if (current.branch !== active.branch || current.head !== active.head || current.gitExe !== active.gitExe) {
-        result = { error: 'La rama, el último commit o la instalación de Git cambió. Vuelve a seleccionar el archivo.' };
+      const currentWorktrees = new Map();
+      for (const { path } of targets) {
+        if (currentWorktrees.has(path)) continue;
+        const active = activeWorktrees.get(path);
+        const current = await openWorktree(path);
+        if (session !== latestOpen) return;
+        if (current.error) {
+          errors.push(`${path}: ${current.error}`);
+          continue;
+        }
+        if (!active || current.branch !== active.branch || current.head !== active.head || current.gitExe !== active.gitExe) {
+          errors.push(`${path}: La rama, el último commit o Git cambió. Vuelve a intentarlo.`);
+          continue;
+        }
+        currentWorktrees.set(path, current);
       }
-      else {
-        const refreshedFile = current.files.find(({ id }) => id === fileId);
-        result = refreshedFile
-          ? await discardChanges(current, refreshedFile)
-          : { error: 'El archivo ya no aparece como cambio. Actualiza la lista e inténtalo otra vez.' };
+      if (errors.length) return await showFileError(errors.join('\n'));
+
+      for (const { path, fileId, file } of targets) {
+        const current = currentWorktrees.get(path);
+        const refreshedFile = current?.files.find(({ id }) => id === fileId);
+        if (!refreshedFile || !canDiscard(current, refreshedFile)) {
+          errors.push(`${file.path}: El cambio ya no está disponible para descartar.`);
+          continue;
+        }
+        try {
+          const result = await discardChanges(current, refreshedFile);
+          if (result.error) errors.push(`${file.path}: ${result.error}`);
+        } catch {
+          errors.push(`${file.path}: No se pudo descartar este archivo.`);
+        }
       }
     } catch {
-      result = { error: 'No se pudo descartar el cambio.' };
+      errors.push('No se pudieron descartar todos los archivos seleccionados.');
     } finally {
       discarding = false;
     }
 
     if (session !== latestOpen || window.isDestroyed()) return;
     window.webContents.send('worktree:changed');
-    if (result.error) await showFileError(result.error);
+    if (errors.length) await showFileError(errors.join('\n'));
   }
 
   function fileMenuTarget(path, fileId) {
@@ -1173,14 +1203,26 @@ app.whenReady().then(async () => {
     ]).popup({ window });
   }
 
-  ipcMain.handle('worktree:file-menu', async (event, path, fileId, commitHash) => {
+  ipcMain.handle('worktree:file-menu', async (event, path, fileId, commitHash, selectedFiles) => {
     if (!isAppWindow(event) || typeof path !== 'string' || typeof fileId !== 'string') return;
     if (commitHash === undefined) {
       const target = fileMenuTarget(path, fileId);
       if (!target) return;
       const { worktree, file, session, actions } = target;
-      const discard = !discarding && !writing && canDiscard(worktree, file)
-        ? () => { void confirmDiscard(session, path, fileId); }
+      const clickedFileIsSelected = Array.isArray(selectedFiles) && selectedFiles.some((selection) =>
+        selection?.path === path && selection?.fileId === fileId);
+      const discardTargets = clickedFileIsSelected
+        ? selectedFiles.map((selection) => {
+          if (!selection || typeof selection.path !== 'string' || typeof selection.fileId !== 'string') return null;
+          const selectedWorktree = activeWorktrees.get(selection.path);
+          const selectedFile = selectedWorktree?.files.find(({ id }) => id === selection.fileId);
+          return selectedWorktree && canDiscard(selectedWorktree, selectedFile)
+            ? { path: selection.path, fileId: selection.fileId }
+            : null;
+        })
+        : [{ path, fileId }];
+      const discard = !discarding && !writing && discardTargets.length > 0 && discardTargets.every(Boolean)
+        ? () => { void confirmDiscard(session, discardTargets); }
         : undefined;
       showFileContextMenu(actions, discard);
       return;

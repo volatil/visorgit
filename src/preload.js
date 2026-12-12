@@ -39,7 +39,7 @@ contextBridge.exposeInMainWorld('visorgit', {
   revertPendingCommit: (selection) => ipcRenderer.invoke('worktree:revert-pending', selection),
   fetchWorktrees: (manual) => ipcRenderer.invoke('worktree:fetch', manual),
   pushBranches: (selections) => ipcRenderer.invoke('worktree:push', selections),
-  showFileMenu: (path, fileId, commitHash) => ipcRenderer.invoke('worktree:file-menu', path, fileId, commitHash),
+  showFileMenu: (path, fileId, commitHash, selectedFiles) => ipcRenderer.invoke('worktree:file-menu', path, fileId, commitHash, selectedFiles),
   runFileAction: (path, fileId, actionId) => ipcRenderer.invoke('worktree:file-action', path, fileId, actionId),
   onWorktreeChanged: (refresh) => { ipcRenderer.on('worktree:changed', () => refresh()); },
 });
