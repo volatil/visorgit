@@ -1161,15 +1161,15 @@ app.whenReady().then(async () => {
 
   function showFileContextMenu(actions, discard) {
     Menu.buildFromTemplate([
-      ...actions.slice(0, 2),
-      { type: 'separator' },
-      ...actions.slice(2),
-      { type: 'separator' },
       {
         label: 'Descartar cambios',
         enabled: Boolean(discard),
         click: discard ?? (() => {}),
       },
+      { type: 'separator' },
+      ...actions.slice(0, 2),
+      { type: 'separator' },
+      ...actions.slice(2),
     ]).popup({ window });
   }
 
