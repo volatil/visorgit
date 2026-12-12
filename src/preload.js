@@ -3,7 +3,9 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('visorgit', {
   onAppDialog: (show) => { ipcRenderer.on('app:dialog', (_event, options) => show(options)); },
   answerAppDialog: (id, accepted) => ipcRenderer.send('app:dialog-response', id, accepted),
-  chooseWorktreeFolder: () => ipcRenderer.invoke('worktree:choose-folder'),
+  chooseWorktreeFolder: (forClone) => ipcRenderer.invoke('worktree:choose-folder', forClone),
+  listCloneRepositories: () => ipcRenderer.invoke('clone:list'),
+  cloneRepository: (request) => ipcRenderer.invoke('clone:repository', request),
   openWorktree: (path) => ipcRenderer.invoke('worktree:open', path),
   openWorktreeGroup: (groupName) => ipcRenderer.invoke('worktree:open-group', groupName),
   getSavedWorktrees: () => ipcRenderer.invoke('worktree:get-saved'),

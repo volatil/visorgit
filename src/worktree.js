@@ -1,6 +1,6 @@
 const { execFile, spawn } = require('node:child_process');
 const { createHash, randomUUID } = require('node:crypto');
-const { lstat, mkdir, mkdtemp, rm, stat, unlink, writeFile } = require('node:fs/promises');
+const { lstat, mkdir, mkdtemp, rm, rmdir, stat, unlink, writeFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { dirname, join, posix, win32 } = require('node:path');
 const { promisify } = require('node:util');
@@ -47,13 +47,13 @@ function normalizeWindowsDrivePath(value) {
   return `${match[1].toUpperCase()}:\\${remainder}`;
 }
 
-async function runInWsl(args, acceptChanges = false) {
+async function runInWsl(args, acceptChanges = false, options = gitOptions) {
   const command = ['-d', distribution, '--exec', 'env', 'LC_ALL=C', ...args];
 
   let missingLauncher;
   for (const launcher of wslLaunchers) {
     try {
-      const { stdout } = await run(launcher, command, gitOptions);
+      const { stdout } = await run(launcher, command, options);
       return stdout;
     } catch (error) {
       if (acceptChanges && error.code === 1 && (error.stdout.length || !error.stderr.length)) return error.stdout;
@@ -189,12 +189,13 @@ function credentialToken(output) {
   return password && password.length <= 8192 && !/[\0\r\n]/.test(password) ? password : undefined;
 }
 
-async function readGitCredential(repo, path) {
+async function readGitCredential(repo, path, username) {
   const gitArgs = [
     '--no-optional-locks', '--literal-pathspecs', '-c', 'core.fsmonitor=false',
+    ...(username ? ['-c', 'credential.helper=', '-c', 'credential.helper=manager'] : []),
     '-c', 'credential.interactive=false', '-C', repo.nativePath ?? repo.path, 'credential', 'fill',
   ];
-  const input = `protocol=https\nhost=github.com\npath=${path}\n\n`;
+  const input = `protocol=https\nhost=github.com\n${path ? 'path=' + path + '\n' : ''}${username ? 'username=' + username + '\n' : ''}\n`;
   const environment = { ...process.env, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'Never' };
   let result;
 
@@ -211,6 +212,83 @@ async function readGitCredential(repo, path) {
   }
 
   return result?.output;
+}
+
+async function cloneGitEnvironment(folder) {
+  if (!isWindows) {
+    const path = normalizeWorktreePath(folder);
+    return { path, nativePath: path, gitExe: 'git' };
+  }
+  const nativePath = normalizeWindowsDrivePath(folder) ?? mountedWindowsPath(normalizeWorktreePath(folder));
+  if (!nativePath) return { path: normalizeWorktreePath(folder) };
+  for (const gitExe of nativeGitLaunchers) {
+    if (await stat(gitExe).then(info => info.isFile()).catch(() => false)) {
+      return { path: nativePath, nativePath, gitExe };
+    }
+  }
+  return { path: '/mnt/' + nativePath[0].toLowerCase() + '/' + nativePath.slice(3).replaceAll('\\', '/') };
+}
+
+async function discoverGithubCredentials() {
+  const native = await cloneGitEnvironment(isWindows ? windows : '/');
+  const environments = isWindows ? [native, { path: '/' }] : [native];
+  const credentials = [];
+  for (const repo of environments) {
+    const execute = async (command, args) => {
+      try {
+        const output = repo.nativePath
+          ? (await run(command, args, { ...gitOptions, timeout: 5000 })).stdout
+          : await runInWsl([command, ...args], false, { ...gitOptions, timeout: 5000 });
+        return output.toString('utf8').trim();
+      } catch { return ''; }
+    };
+    const validLogin = login => typeof login === 'string' && /^[a-z\d](?:[a-z\d-]{0,38})$/i.test(login);
+    const status = await execute('gh', ['auth', 'status', '--hostname', 'github.com', '--json', 'hosts']);
+    let accounts = [];
+    try { accounts = JSON.parse(status).hosts?.['github.com'] ?? []; } catch { /* CLI unavailable. */ }
+    for (const { login } of accounts) {
+      if (validLogin(login)) credentials.push({ login, read: () => execute('gh', ['auth', 'token', '--hostname', 'github.com', '--user', login]) });
+    }
+    const listed = await execute(repo.gitExe ?? 'git', ['credential-manager', 'github', 'list']);
+    const logins = listed.split(/\r?\n/).map(line => line.trim()).filter(validLogin);
+    for (const login of logins) {
+      credentials.push({ login, read: async () => credentialToken(await readGitCredential(repo, undefined, login)) });
+    }
+  }
+  return credentials;
+}
+
+async function cloneRepository(folder, source, name, token) {
+  const repo = await cloneGitEnvironment(folder);
+  if (!repo.path) return { error: 'Selecciona una carpeta absoluta válida.' };
+  const path = isWindows && repo.nativePath ? win32.join(repo.nativePath, name) : posix.join(repo.path, name);
+  try {
+    if (repo.nativePath) await mkdir(path);
+    else await runInWsl(['mkdir', '--', path]);
+  } catch {
+    return { error: 'La carpeta de destino ya existe o no se puede crear. Elige otra carpeta.' };
+  }
+  try {
+    const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
+    const args = [];
+    if (token) {
+      env.VISORGIT_CLONE_AUTH = 'Authorization: Basic ' + Buffer.from('x-access-token:' + token).toString('base64');
+      env.WSLENV = [env.WSLENV, 'VISORGIT_CLONE_AUTH'].filter(Boolean).join(':');
+      args.push('--config-env=http.https://github.com/.extraHeader=VISORGIT_CLONE_AUTH',
+        '-c', 'http.followRedirects=false', '-c', 'credential.helper=');
+    }
+    args.push('clone', '--', source, path);
+    const options = { ...gitOptions, timeout: 30 * 60_000, env };
+    if (repo.nativePath) await run(repo.gitExe, args, options);
+    else await runInWsl(['env', 'GIT_TERMINAL_PROMPT=0', 'git', ...args], false, options);
+    return { path };
+  } catch {
+    try {
+      if (repo.nativePath) await rmdir(path);
+      else await runInWsl(['rmdir', '--', path]);
+    } catch { /* Preserve any files left in the destination. */ }
+    return { error: 'Git no pudo clonar el repositorio. Comprueba la dirección, la conexión y el acceso de la cuenta.' };
+  }
 }
 
 async function readGithubHttpsCredential(repo, commitUrl) {
@@ -1578,6 +1656,8 @@ async function revertLatestCommit(worktree, selection, pendingOnly) {
 }
 
 module.exports = {
+  cloneRepository,
+  discoverGithubCredentials,
   openWorktree,
   readBranches,
   renameWorktreeBranch,

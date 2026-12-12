@@ -15,6 +15,39 @@
 
 * { box-sizing: border-box; }
 
+#clone-dialog { width: min(610px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); }
+#clone-dialog h2 { margin-bottom: 12px; }
+#clone-dialog .view-tabs { margin-bottom: 12px; }
+#clone-dialog .message { margin: 7px 0; overflow-wrap: anywhere; }
+#clone-dialog #clone-catalog-status { margin: 12px 0 0; padding: 0; }
+#clone-catalog-status:empty { display: none; }
+#clone-preview:empty, #clone-status:empty { display: none; }
+#clone-dialog .rename-actions { margin-top: 60px; }
+.clone-field { display: flex; align-items: center; gap: 8px; }
+.clone-field input { flex: 1; min-width: 0; }
+.clone-field button { flex: none; }
+.clone-repositories {
+  max-height: min(29dvh, 270px);
+  margin-block: 30px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--muted) transparent;
+}
+.clone-repositories:empty { display: none; }
+.clone-repositories h3 { margin: 10px 8px 4px; font-size: 13px; }
+.clone-repositories h3:first-child { margin-top: 0; }
+.clone-repositories button {
+  display: block;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 8px;
+  border-color: transparent;
+  background: transparent;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.clone-repositories button[aria-pressed='true'] { background: var(--raised); border-color: var(--focus); }
+
 body {
   height: 100dvh;
   margin: 0;

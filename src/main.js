@@ -4,6 +4,7 @@ const { readFile, stat } = require('node:fs/promises');
 const { join, posix } = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { createAvatarLoader } = require('./github-avatar');
+const { createCloneService } = require('./clone-repositories');
 const { openWorktree, readBranches, renameWorktreeBranch, deleteWorktreeBranch, switchWorktreeBranch, createWorktreeBranch, readBranchChangeStashFiles, readBranchChangeStashDiff, restoreBranchChangeStash, discardBranchChangeStash, readDiff, readHistory, readCommitHistory, readHistoryCommitInfo, readGithubHttpsCredential, canDiscard, discardChanges, commitFiles, commitLines, fetchBranch, fetchAndPullWorktree, pushBranch, revertPendingCommit, revertHistoryCommit, absoluteFilePath, openInCode, desktopPath } = require('./worktree');
 const {
   addSavedWorktree,
@@ -16,7 +17,7 @@ const {
 } = require('./saved-worktrees');
 
 const page = 'visorgit://app/index.html';
-const assets = new Map(['index.html', 'renderer.js', 'diff-view.js', 'history-view.js', 'file-selection.js', 'keyboard-shortcuts.js', 'saved-repo-labels.js', 'branch-name.js', 'styles.css'].map((name) => [
+const assets = new Map(['index.html', 'renderer.js', 'clone-dialog.js', 'diff-view.js', 'history-view.js', 'file-selection.js', 'keyboard-shortcuts.js', 'saved-repo-labels.js', 'branch-name.js', 'styles.css'].map((name) => [
   `visorgit://app/${name}`,
   pathToFileURL(join(__dirname, name)).href,
 ]));
@@ -122,13 +123,32 @@ app.whenReady().then(async () => {
     return new Map(members.filter(({ error }) => !error).map((member) => [member.path, member]));
   }
 
-  ipcMain.handle('worktree:choose-folder', async (event) => {
+  const cloneService = createCloneService();
+  ipcMain.handle('clone:list', async (event) => {
+    if (!isAppWindow(event)) return { error: 'Ventana no autorizada.' };
+    return cloneService.list().catch(() => ({ error: 'No se pudieron consultar las cuentas de GitHub.' }));
+  });
+  ipcMain.handle('clone:repository', async (event, request) => {
+    if (!isAppWindow(event) || writing || discarding || choosingFolder) {
+      return { error: 'No se puede clonar durante otra operación.' };
+    }
+    writing = true;
+    try {
+      return await cloneService.clone(request);
+    } catch {
+      return { error: 'No se pudo completar la clonación.' };
+    } finally {
+      writing = false;
+    }
+  });
+
+  ipcMain.handle('worktree:choose-folder', async (event, forClone) => {
     if (!isAppWindow(event)) return { error: 'No se pudo abrir el selector de carpetas desde esta ventana.' };
     if (choosingFolder || writing) return { error: 'Espera a que termine la operación en curso.' };
     choosingFolder = true;
     try {
       const { canceled, filePaths } = await dialog.showOpenDialog(window, {
-        title: 'Agregar repositorio',
+        title: forClone === true ? 'Elegir carpeta para clonar' : 'Agregar repositorio',
         buttonLabel: 'Seleccionar carpeta',
         properties: ['openDirectory'],
       });

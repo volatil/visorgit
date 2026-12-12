@@ -13,8 +13,41 @@
   <script src="saved-repo-labels.js" defer></script>
   <script src="branch-name.js" defer></script>
   <script src="renderer.js" defer></script>
+  <script src="clone-dialog.js" defer></script>
 </head>
 <body>
+  <dialog id="clone-dialog" class="rename-dialog" aria-labelledby="clone-title">
+    <form id="clone-form">
+      <h2 id="clone-title">Clonar repositorio</h2>
+      <div class="view-tabs" role="tablist" aria-label="Origen del repositorio">
+        <button id="clone-github-tab" type="button" role="tab" aria-controls="clone-github" aria-selected="true">GitHub</button>
+        <button id="clone-url-tab" type="button" role="tab" aria-controls="clone-url-panel" aria-selected="false" tabindex="-1">URL</button>
+      </div>
+      <section id="clone-github" role="tabpanel" aria-labelledby="clone-github-tab">
+        <div class="clone-field">
+          <input id="clone-search" type="search" placeholder="Buscar repositorios" aria-label="Buscar repositorios">
+          <button id="clone-refresh" class="secondary-button" type="button">Actualizar</button>
+        </div>
+        <p id="clone-catalog-status" class="message" role="status"></p>
+        <div id="clone-repositories" class="clone-repositories"></div>
+      </section>
+      <section id="clone-url-panel" role="tabpanel" aria-labelledby="clone-url-tab" hidden>
+        <label for="clone-url">URL o usuario/repositorio</label>
+        <input id="clone-url" type="text" spellcheck="false" autocomplete="off">
+      </section>
+      <label for="clone-folder">Carpeta de destino</label>
+      <div class="clone-field">
+        <input id="clone-folder" type="text" spellcheck="false">
+        <button id="clone-choose" class="secondary-button" type="button">Elegir carpeta…</button>
+      </div>
+      <p id="clone-preview" class="message"></p>
+      <p id="clone-status" class="message" role="status"></p>
+      <div class="rename-actions">
+        <button id="clone-cancel" class="secondary-button" type="button">Cancelar</button>
+        <button id="clone-submit" type="submit" disabled>Clonar</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="rename-dialog" class="rename-dialog" aria-labelledby="rename-title">
     <form id="rename-form">
       <h2 id="rename-title">Renombrar worktree guardado</h2>
@@ -218,6 +251,7 @@
           <summary aria-label="Acciones de repositorio y archivo" aria-controls="repository-menu"></summary>
           <ul id="repository-menu" class="repository-menu">
             <li><button id="add-saved" type="button">Agregar repositorio</button></li>
+            <li><button id="clone-open" type="button">Clonar repositorio</button></li>
             <li><button id="rename-saved" type="button" disabled>Renombrar repositorio</button></li>
             <li class="menu-divider"><button data-file-action="copy-absolute" type="button" disabled>Copiar ruta de archivo</button></li>
             <li><button data-file-action="copy-relative" type="button" disabled>Copiar ruta relativa de archivo</button></li>
