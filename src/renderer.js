@@ -1124,6 +1124,15 @@ files.addEventListener('change', (event) => {
   if (event.target.matches('.commit-file')) clearLineSelectionFor([event.target]);
   updateGitButtons();
 });
+files.addEventListener('dblclick', async (event) => {
+  const row = event.target.closest('.file-select');
+  if (!row || opening || writing || event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) return;
+  try {
+    await window.visorgit.runFileAction(row.dataset.worktreePath, row.dataset.fileId, 'open-code');
+  } catch {
+    showWorktreeError('No se pudo abrir el archivo en Visual Studio Code.');
+  }
+});
 files.addEventListener('keydown', (event) => {
   if (event.key !== ' ' || event.altKey || event.ctrlKey || event.metaKey) return;
   const button = event.target.closest('.file-select');
