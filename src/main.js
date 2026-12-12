@@ -970,7 +970,8 @@ app.whenReady().then(async () => {
 
   function fileMenuTarget(path, fileId) {
     if (typeof path !== 'string' || (fileId !== null && typeof fileId !== 'string')) return;
-    const worktree = activeWorktrees.get(path);
+    const worktree = activeWorktrees.get(path) ??
+      (fileId === null && savedWorktrees.some(saved => saved.path === path) ? { path, files: [] } : undefined);
     if (!worktree) return;
     const file = worktree.files.find(({ id }) => id === fileId);
     if (!file && fileId !== null) return;

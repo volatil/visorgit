@@ -1,8 +1,8 @@
+const branchName = document.querySelector('#branch-name');
+const branchLabel = document.querySelector('#branch-label');
 const branch = document.querySelector('#branch');
 const branchPicker = document.querySelector('#branch-picker');
 const { normalizeBranchName, normalizeBranchNameInput } = window.VisorGitBranchNames;
-const branchLabel = document.querySelector('#branch-label');
-const branchName = document.querySelector('#branch-name');
 const branchPopup = document.querySelector('#branch-popup');
 const branchSearch = document.querySelector('#branch-search');
 const createBranchButton = document.querySelector('#create-branch-button');
@@ -77,10 +77,11 @@ const changesPanel = document.querySelector('.changes');
 const workspaceSplitter = document.querySelector('#workspace-splitter');
 const repositoryActions = document.querySelector('#repository-actions');
 const repositoryMenu = document.querySelector('#repository-menu');
-const repositoryMenuTrigger = repositoryActions.querySelector('summary');
 const shortcutsDialog = document.querySelector('#shortcuts-dialog');
 const showShortcutsButton = document.querySelector('#show-shortcuts');
 const closeShortcutsButton = document.querySelector('#close-shortcuts');
+let repositoryContext;
+let renameTargetPath;
 const fileActionButtons = repositoryMenu.querySelectorAll('[data-file-action]');
 const addSavedButton = document.querySelector('#clone-add-existing');
 const renameSavedButton = document.querySelector('#rename-saved');
@@ -398,7 +399,7 @@ function closeSavedRepoPicker(returnFocus = false) {
 
 function updateSavedWorktreeButtons() {
   const busy = opening || writing;
-  const canEdit = !busy && selectedSavedWorktree()?.type === 'worktree';
+  const canEdit = !busy && menuWorktree()?.type === 'worktree';
   savedRepositories.disabled = busy || !savedWorktrees.length;
   savedRepoTrigger.disabled = busy;
   addSavedButton.disabled = busy;
@@ -407,13 +408,25 @@ function updateSavedWorktreeButtons() {
   updateFileActionButtons();
 }
 
+function menuWorktree() {
+  return repositoryContext ? savedWorktreeSelection(repositoryContext) : selectedSavedWorktree();
+}
+
 function repositoryActionPath() {
   return activeView?.type === 'worktree' ? activeView.members[0]?.path : undefined;
 }
 
+function menuFileTarget() {
+  const selection = repositoryContext ? undefined : diffSelection;
+  return {
+    file: selection?.file,
+    path: repositoryContext ? menuWorktree()?.path : selection?.worktreePath ?? repositoryActionPath(),
+  };
+}
+
 function updateFileActionButtons() {
-  const file = diffSelection?.file;
-  const available = !opening && !writing && (file ? !file.unsupportedPath : Boolean(repositoryActionPath()));
+  const { file, path } = menuFileTarget();
+  const available = !opening && !writing && (file ? !file.unsupportedPath : Boolean(path));
   const exists = !file || (file.worktreeStatus !== 'D' && (file.indexStatus !== 'D' || file.untracked));
   const subject = file ? 'archivo' : 'repositorio';
   for (const button of fileActionButtons) {
@@ -426,7 +439,11 @@ function updateFileActionButtons() {
 }
 
 repositoryActions.addEventListener('toggle', () => {
-  if (repositoryActions.open) updateFileActionButtons();
+  if (!repositoryActions.open) {
+    repositoryContext = undefined;
+    repositoryMenu.classList.remove('repository-context-menu');
+  }
+  updateSavedWorktreeButtons();
 });
 
 savedRepoTrigger.addEventListener('click', () => {
@@ -529,6 +546,19 @@ savedRepoOptions.addEventListener('click', (event) => {
   closeSavedRepoPicker(true);
   if (changed) savedRepositories.dispatchEvent(new Event('change'));
 });
+savedRepoOptions.addEventListener('contextmenu', (event) => {
+  const option = event.target.closest('[role="option"]');
+  if (!option) return;
+  event.preventDefault();
+  repositoryContext = option.dataset.savedRepoValue;
+  repositoryMenu.classList.add('repository-context-menu');
+  repositoryActions.open = true;
+  updateSavedWorktreeButtons();
+  const { width, height } = repositoryMenu.getBoundingClientRect();
+  repositoryMenu.style.setProperty('--repo-menu-x', Math.max(0, Math.min(event.clientX, innerWidth - width)) + 'px');
+  repositoryMenu.style.setProperty('--repo-menu-y', Math.max(0, Math.min(event.clientY, innerHeight - height)) + 'px');
+  repositoryMenu.querySelector('button:enabled')?.focus();
+});
 savedRepoOptions.addEventListener('keydown', (event) => {
   const current = event.target.closest('[role="option"]');
   if (!current) return;
@@ -553,25 +583,33 @@ savedRepoOptions.addEventListener('keydown', (event) => {
 });
 
 repositoryMenu.addEventListener('click', (event) => {
-  if (!event.target.closest('button:enabled')) return;
+  if (!event.target.closest('button')) return;
   repositoryActions.open = false;
-  repositoryMenuTrigger.focus();
-}, { capture: true });
+  if (!document.querySelector('dialog[open]')) savedRepoTrigger.focus();
+});
 
 showShortcutsButton.addEventListener('click', () => {
   shortcutsDialog.showModal();
   closeShortcutsButton.focus();
 });
 closeShortcutsButton.addEventListener('click', () => shortcutsDialog.close());
-shortcutsDialog.addEventListener('close', () => repositoryMenuTrigger.focus());
+shortcutsDialog.addEventListener('close', () => savedRepoTrigger.focus());
+
+function isSavedRepoInteraction(target) {
+  return savedRepoPicker.contains(target) || Boolean(repositoryContext && repositoryMenu.contains(target));
+}
 
 document.addEventListener('pointerdown', (event) => {
-  if (!savedRepoPicker.contains(event.target)) closeSavedRepoPicker();
+  if (!isSavedRepoInteraction(event.target)) {
+    closeSavedRepoPicker();
+  }
   if (!branchPicker.contains(event.target)) closeBranchPicker();
   if (!repositoryActions.contains(event.target)) repositoryActions.open = false;
 });
 document.addEventListener('focusin', (event) => {
-  if (!savedRepoPicker.contains(event.target)) closeSavedRepoPicker();
+  if (!isSavedRepoInteraction(event.target)) {
+    closeSavedRepoPicker();
+  }
   if (!branchPicker.contains(event.target)) closeBranchPicker();
 });
 
@@ -579,15 +617,15 @@ repositoryActions.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || !repositoryActions.open) return;
   event.preventDefault();
   repositoryActions.open = false;
-  repositoryMenuTrigger.focus();
+  savedRepoTrigger.focus();
 });
 
 for (const button of fileActionButtons) {
   button.addEventListener('click', async () => {
-    const path = diffSelection?.worktreePath ?? repositoryActionPath();
+    const { file, path } = menuFileTarget();
     if (!path || opening || writing) return;
     try {
-      await window.visorgit.runFileAction(path, diffSelection?.file.id ?? null, button.dataset.fileAction);
+      await window.visorgit.runFileAction(path, file?.id ?? null, button.dataset.fileAction);
     } catch {
       showWorktreeError('No se pudo ejecutar la acción del archivo.');
     }
@@ -595,7 +633,10 @@ for (const button of fileActionButtons) {
 }
 
 function selectedSavedWorktree() {
-  const value = savedRepositories.value;
+  return savedWorktreeSelection(savedRepositories.value);
+}
+
+function savedWorktreeSelection(value) {
   if (value.startsWith('group:')) return { type: 'group', name: value.slice('group:'.length) };
   return value ? { type: 'worktree', path: value } : undefined;
 }
@@ -683,7 +724,7 @@ addSavedButton.addEventListener('click', async () => {
 });
 
 removeSavedButton.addEventListener('click', async () => {
-  const selection = selectedSavedWorktree();
+  const selection = menuWorktree();
   if (selection?.type !== 'worktree') return;
   const { path } = selection;
   const session = worktreeSession;
@@ -707,10 +748,11 @@ removeSavedButton.addEventListener('click', async () => {
 });
 
 renameSavedButton.addEventListener('click', () => {
-  const selection = selectedSavedWorktree();
+  const selection = menuWorktree();
   if (selection?.type !== 'worktree') return;
   const worktree = savedWorktrees.find(({ path }) => path === selection.path);
   if (!worktree) return;
+  renameTargetPath = worktree.path;
   renameName.value = worktree.name ?? '';
   renameName.placeholder = worktree.path.split('/').filter(Boolean).at(-1) || worktree.path;
   renamePath.textContent = worktree.path;
@@ -722,9 +764,8 @@ cancelRenameButton.addEventListener('click', () => renameDialog.close());
 
 renameForm.addEventListener('submit', async (event) => {
   event.preventDefault();
-  const selection = selectedSavedWorktree();
-  if (selection?.type !== 'worktree') return;
-  const { path } = selection;
+  const path = renameTargetPath;
+  if (!path) return;
 
   saveRenameButton.disabled = true;
   cancelRenameButton.disabled = true;
@@ -734,7 +775,7 @@ renameForm.addEventListener('submit', async (event) => {
       showWorktreeError(result.error);
     } else {
       showWorktreeError();
-      renderSavedWorktrees(result.repositories, path);
+      renderSavedWorktrees(result.repositories);
       renameDialog.close();
     }
   } catch {
