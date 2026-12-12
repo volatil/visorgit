@@ -1448,7 +1448,7 @@ function canCommitFile(file) {
 
 function canCommitLines(file) {
   return file && !file.conflict && !file.submodule && !file.unsupportedPath && !file.untracked &&
-    !file.indexStatus && file.worktreeStatus === 'M' && isSafeRepoRelativePath(file.path) &&
+    !file.indexStatus && ['M', 'D'].includes(file.worktreeStatus) && isSafeRepoRelativePath(file.path) &&
     !(isWindows && /[:\\]/.test(file.path));
 }
 
@@ -1476,15 +1476,16 @@ async function commitLines(worktree, { id, lines, fingerprint }, message) {
       ? await mkdtemp(join(tmpdir(), 'visorgit-lines-'))
       : (await runInWsl(['mktemp', '-d', '/tmp/visorgit-lines-XXXXXXXX'])).toString().trim();
     localTemp = current.nativePath ? temp : await desktopPath(temp);
-    const target = join(localTemp, ...file.path.split('/'));
-    await mkdir(dirname(target), { recursive: true });
-    await writeFile(target, content, { flag: 'wx' });
-
     const gitDir = (await git(current, ['rev-parse', '--absolute-git-dir'])).toString('utf8').trimEnd();
     const alternate = ['-C', temp, `--git-dir=${gitDir}`, `--work-tree=${temp}`, '-c', 'core.filemode=false'];
-    const rawHash = await git(current, [...alternate, 'hash-object', '--no-filters', '--', file.path]);
-    const filteredHash = await git(current, [...alternate, 'hash-object', `--path=${file.path}`, '--', file.path]);
-    if (!rawHash.equals(filteredHash)) return { error: 'Los filtros de Git cambian el contenido de este archivo. Inclúyelo completo.' };
+    if (file.worktreeStatus !== 'D' || content !== '') {
+      const target = join(localTemp, ...file.path.split('/'));
+      await mkdir(dirname(target), { recursive: true });
+      await writeFile(target, content, { flag: 'wx' });
+      const rawHash = await git(current, [...alternate, 'hash-object', '--no-filters', '--', file.path]);
+      const filteredHash = await git(current, [...alternate, 'hash-object', `--path=${file.path}`, '--', file.path]);
+      if (!rawHash.equals(filteredHash)) return { error: 'Los filtros de Git cambian el contenido de este archivo. Inclúyelo completo.' };
+    }
 
     const latest = await readWorktree(worktree);
     const latestFile = latest.files?.find((candidate) => candidate.id === id);

@@ -18,6 +18,61 @@ const viewLabels = {
 };
 
 let diffSelection;
+let lineDrag;
+
+function setDiffLineChecked(button, checked) {
+  const id = button.dataset.lineId;
+  if (checked) diffSelection.lines.add(id);
+  else diffSelection.lines.delete(id);
+  button.setAttribute('aria-pressed', String(checked));
+  button.closest('td').classList.toggle('diff-line-selected', checked);
+}
+
+diffLines.addEventListener('pointerdown', (event) => {
+  const numberCell = event.target.closest('.line-number');
+  if (!numberCell) return;
+  const gutter = diffContent.classList.contains('diff-split') ? numberCell : numberCell.parentElement;
+  const button = gutter.querySelector('.diff-line-toggle:enabled');
+  if (!button || event.button !== 0 || event.pointerType !== 'mouse' || !diffSelection?.lines) return;
+  event.preventDefault();
+  button.focus({ preventScroll: true });
+  const cell = button.closest('td');
+  const checked = !diffSelection.lines.has(button.dataset.lineId);
+  lineDrag = { pointerId: event.pointerId, row: cell.parentElement, column: cell.cellIndex, checked, lines: diffSelection.lines };
+  setDiffLineChecked(button, checked);
+  updateGitButtons();
+});
+
+document.addEventListener('pointermove', (event) => {
+  if (!lineDrag || lineDrag.pointerId !== event.pointerId) return;
+  if (!(event.buttons & 1) || lineDrag.lines !== diffSelection?.lines || !diffLines.contains(lineDrag.row)) {
+    lineDrag = undefined;
+    return;
+  }
+  const numberCell = event.target.closest('.line-number');
+  if (!numberCell || (diffContent.classList.contains('diff-split') && numberCell.cellIndex !== lineDrag.column)) return;
+  const row = numberCell.parentElement;
+  if (!row || row.parentElement !== diffLines || row === lineDrag.row) return;
+
+  const first = Math.min(row.sectionRowIndex, lineDrag.row.sectionRowIndex);
+  const last = Math.max(row.sectionRowIndex, lineDrag.row.sectionRowIndex);
+  const split = diffContent.classList.contains('diff-split');
+  for (let index = first; index <= last; index += 1) {
+    const current = diffLines.rows[index];
+    const group = split ? current.cells[lineDrag.column] : current;
+    const button = group?.querySelector('.diff-line-toggle:enabled');
+    if (button) setDiffLineChecked(button, lineDrag.checked);
+  }
+  lineDrag.row = row;
+  updateGitButtons();
+});
+
+for (const type of ['pointerup', 'pointercancel']) {
+  document.addEventListener(type, (event) => {
+    if (lineDrag?.pointerId === event.pointerId) lineDrag = undefined;
+  });
+}
+window.addEventListener('blur', () => { lineDrag = undefined; });
 
 function showDiffNotice(text = '') {
   diffNotice.hidden = !text;
@@ -60,28 +115,25 @@ function renderLineNumber(row, line, number, selectable) {
   cell.textContent = number ?? '';
   if (!selectable) return;
 
+  cell.classList.add('line-number-selectable');
   const id = line.kind === 'added' ? '+' + line.after : '-' + line.before;
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'diff-line-toggle';
+  button.dataset.lineId = id;
   button.textContent = number;
   button.setAttribute('aria-label', `Incluir línea ${number} ${line.kind === 'added' ? 'agregada' : 'eliminada'}`);
   const tick = document.createElement('span');
   tick.className = 'diff-line-tick';
   tick.textContent = '✓';
   tick.setAttribute('aria-hidden', 'true');
-  function sync() {
-    const selected = diffSelection.lines.has(id);
-    button.setAttribute('aria-pressed', String(selected));
-    cell.classList.toggle('diff-line-selected', selected);
-  }
-  button.addEventListener('click', () => {
-    if (!diffSelection.lines.delete(id)) diffSelection.lines.add(id);
-    sync();
+  button.addEventListener('click', (event) => {
+    if (event.detail > 0 && event.pointerType === 'mouse') return;
+    setDiffLineChecked(button, !diffSelection.lines.has(id));
     updateGitButtons();
   });
   cell.replaceChildren(tick, button);
-  sync();
+  setDiffLineChecked(button, diffSelection.lines.has(id));
 }
 
 function renderLineSource(row, line) {
