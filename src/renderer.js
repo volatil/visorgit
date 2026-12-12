@@ -36,6 +36,9 @@ const errorMessage = document.querySelector('#error');
 const files = document.querySelector('#files');
 const commitForm = document.querySelector('#commit-form');
 const commitMessage = document.querySelector('#commit-message');
+const aiCommitButton = document.querySelector('#ai-commit-message');
+let generatingCommitMessage = false;
+let commitMessageRevision = 0;
 const commitButton = document.querySelector('#commit');
 const fetchButton = document.querySelector('#fetch');
 const fetchCount = document.querySelector('#fetch-count');
@@ -1049,6 +1052,7 @@ function updateGitButtons() {
     ? `${total} ${total === 1 ? 'archivo modificado' : 'archivos modificados'}${selected ? ` (${selected}/${total} seleccionados)` : ''}`
     : 'Archivos con cambios';
   commitButton.disabled = busy || (!partial && !checkedFiles.size) || !commitMessage.value.trim();
+  aiCommitButton.disabled = busy || generatingCommitMessage || !activeView;
   pushButton.disabled = busy || !pendingBranches().length;
   fetchButton.disabled = busy || checkingRemote || !members.length;
   fetchCount.hidden = !incoming;
@@ -1183,7 +1187,46 @@ selectAllFiles.addEventListener('change', () => {
   for (const checkbox of checkboxes) checkbox.checked = selectAllFiles.checked;
   updateGitButtons();
 });
-commitMessage.addEventListener('input', updateGitButtons);
+commitMessage.addEventListener('input', () => {
+  commitMessageRevision += 1;
+  updateGitButtons();
+});
+
+aiCommitButton.addEventListener('click', async () => {
+  if (aiCommitButton.disabled) return;
+  if (activeView.type === 'group') {
+    showWorktreeError('Abre un repositorio individual del grupo para generar el mensaje.');
+    return;
+  }
+  const member = activeView.members[0];
+  if (!member) return;
+  const session = worktreeSession;
+  const revision = commitMessageRevision;
+  const original = commitMessage.value;
+  const stillCurrent = () => session === worktreeSession && !opening &&
+    activeView?.members[0]?.branch === member.branch && activeView?.members[0]?.head === member.head &&
+    revision === commitMessageRevision && original === commitMessage.value;
+  generatingCommitMessage = true;
+  updateGitButtons();
+  showButtonFeedback(aiCommitButton, 'loading', 'Generando mensaje de commit…');
+  let applied = false;
+  try {
+    const result = await window.visorgit.suggestCommit(member.path);
+    if (!stillCurrent()) return;
+    if (result.error) throw new Error(result.error);
+    commitMessage.value = result.message;
+    applied = true;
+  } catch (error) {
+    if (stillCurrent()) {
+      showWorktreeError(error.message || 'No se pudo generar el mensaje de commit.');
+    }
+  } finally {
+    generatingCommitMessage = false;
+    resetButtonFeedback(aiCommitButton);
+    if (applied) showButtonFeedback(aiCommitButton, 'success', 'Mensaje de commit generado.');
+    updateGitButtons();
+  }
+});
 
 async function checkRemote(manual = false) {
   if (fetchButton.disabled || !worktreeSession) return;

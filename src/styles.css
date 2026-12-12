@@ -558,7 +558,21 @@ body.resizing-panels, body.resizing-panels * { cursor: col-resize !important; us
 .stash-trigger-icon::after { right: 1px; bottom: 1px; background: inherit; }
 .stash-trigger-chevron { width: 8px; height: 8px; margin-left: auto; border-top: 2px solid currentColor; border-right: 2px solid currentColor; transform: rotate(45deg); }
 .push-controls { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
-.push-controls input { grid-column: 1 / -1; }
+.commit-message-field { display: flex; grid-column: 1 / -1; gap: 6px; min-width: 0; }
+.commit-message-field input { flex: 1; min-width: 0; }
+.ai-commit-message {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 38px;
+  min-height: 36px;
+  padding: 0;
+  border-color: #3a5270;
+  background: #202e40;
+  color: #b8d4ff;
+}
+.ai-commit-message:enabled:hover { border-color: #578bea; background: #2a3d55; color: #e0ecff; }
+.ai-commit-message svg { width: 18px; height: 18px; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .push-controls button { position: relative; padding-inline: 4px; }
 .pending-commits:not([hidden]) {
   display: flex;

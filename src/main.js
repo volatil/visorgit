@@ -3,6 +3,7 @@ const { mkdirSync, writeFileSync } = require('node:fs');
 const { lstat, readFile, realpath, stat } = require('node:fs/promises');
 const { dirname, join, posix, resolve } = require('node:path');
 const { pathToFileURL } = require('node:url');
+const { parseEnv } = require('node:util');
 const { createAvatarLoader } = require('./github-avatar');
 const { createCloneService } = require('./clone-repositories');
 const { readGithubRepo, trashWslWorktree } = require('./worktree');
@@ -712,6 +713,36 @@ app.whenReady().then(async () => {
       return { error: result.error };
     } finally {
       discarding = false;
+    }
+  });
+
+  const { suggestCommit } = require('./commit-suggestion');
+  let suggestingCommit = false;
+  ipcMain.handle('worktree:suggest-commit', async (event, path) => {
+    const worktree = isAppWindow(event) && activeWorktrees.get(path);
+    if (!worktree || activeSelection?.type === 'group') return { error: 'Abre un repositorio individual para generar el mensaje.' };
+    if (suggestingCommit) return { error: 'Ya se está generando un mensaje.' };
+    const selection = activeSelection;
+    suggestingCommit = true;
+    try {
+      let apiKey = process.env.GEMINI_API_KEY?.trim();
+      if (!apiKey) {
+        try {
+          const env = await readFile(join(app.getAppPath(), '.env'), 'utf8');
+          apiKey = parseEnv(env).GEMINI_API_KEY?.trim();
+        } catch (error) {
+          if (error.code !== 'ENOENT') return { error: 'No se pudo leer la configuración de Gemini en .env.' };
+        }
+      }
+      if (!apiKey) return { error: 'Configura GEMINI_API_KEY en .env o en el entorno de Visor Git.' };
+      const current = await openWorktree(path);
+      if (current.error) return { error: current.error };
+      if (selection !== activeSelection || current.branch !== worktree.branch) {
+        return { error: 'Cambió el repositorio o la rama. Vuelve a intentarlo.' };
+      }
+      return await suggestCommit(current, readDiff, apiKey);
+    } finally {
+      suggestingCommit = false;
     }
   });
 

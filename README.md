@@ -25,6 +25,8 @@ Para restaurar un archivo modificado a la versión del último commit, haz clic 
 
 Marca los archivos que quieras incluir, escribe un mensaje y pulsa **Commit**. Puedes guardar varios commits locales y luego pulsar **Pushear** aunque la lista de archivos esté limpia. Si abriste un grupo, elige en el diálogo las ramas que quieres subir.
 
+Para generar el mensaje con IA, configura `GEMINI_API_KEY` en el archivo `.env` de la raíz de Visor Git o en el entorno desde el que inicias la aplicación. La variable del entorno tiene prioridad. Abre un repositorio individual y pulsa el botón de destellos. La acción envía a Gemini los nombres, estados y fragmentos de diff de los cambios actuales, con el contenido de los archivos `.env` y sus variantes excluido. Puedes editar la sugerencia en el campo del mensaje antes de hacer commit.
+
 **Fetch / Pull** ejecuta `git fetch --all` en los worktrees abiertos y luego hace pull desde `origin` en cada rama activa. El pull solo permite fast-forward. Si Git detiene el pull porque reemplazaría cambios locales, puedes guardarlos temporalmente y continuar. El visor los restaura al terminar y conserva el stash si aparecen conflictos, con la opción de abrir el repositorio en Visual Studio Code. Cada dos minutos y antes de cada push, el visor consulta la rama remota de seguimiento para mostrar los commits pendientes de integrar.
 
 ## Arranque en Ubuntu con AppArmor
