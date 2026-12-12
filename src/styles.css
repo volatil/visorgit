@@ -730,6 +730,15 @@ button.revert-pending:enabled:hover { border-color: #70404a; background: #48252c
 }
 .view-tabs button:hover { background: var(--raised); }
 .view-tabs button:focus-visible { outline-offset: -3px; }
+.changes-tab-count {
+  margin-inline-start: 3px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: var(--raised);
+  color: var(--text);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
 .changes-view:not([hidden]), .history-view:not([hidden]) {
   display: flex;
   flex: 1;

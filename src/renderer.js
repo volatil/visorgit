@@ -29,6 +29,7 @@ const renameBranchSubmit = document.querySelector('#submit-rename-branch');
 const branchRelativeTime = new Intl.RelativeTimeFormat('es', { numeric: 'always' });
 const stashDateTime = new Intl.DateTimeFormat('es', { dateStyle: 'medium', timeStyle: 'short' });
 const changesGroup = document.querySelector('#changes-group');
+const changesTabCount = document.querySelector('#changes-tab-count');
 const selectAllFiles = document.querySelector('#select-all-files');
 const fileSelectionLabel = document.querySelector('#file-selection-label');
 const message = document.querySelector('#message');
@@ -1041,6 +1042,8 @@ function updateGitButtons() {
   const selected = partial ? 1 : checkedFiles.size;
   const members = activeView?.members ?? [];
   const total = members.reduce((sum, member) => sum + (member.files?.length ?? 0), 0);
+  changesTabCount.hidden = total === 0;
+  changesTabCount.textContent = total || '';
   const incoming = members.reduce((sum, member) => sum + (member.push?.behind ?? 0), 0);
   const isGroup = activeView?.type === 'group';
   changesGroup.hidden = !isGroup;
