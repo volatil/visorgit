@@ -4,7 +4,7 @@ const { readFile, stat } = require('node:fs/promises');
 const { join, posix } = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { createAvatarLoader } = require('./github-avatar');
-const { openWorktree, readBranches, switchWorktreeBranch, createWorktreeBranch, readBranchChangeStashFiles, readBranchChangeStashDiff, restoreBranchChangeStash, discardBranchChangeStash, readDiff, readHistory, readCommitHistory, readHistoryCommitInfo, canDiscard, discardChanges, commitFiles, commitLines, fetchBranch, fetchAndPullWorktree, pushBranch, revertPendingCommit, revertHistoryCommit, absoluteFilePath, openInCode, desktopPath } = require('./worktree');
+const { openWorktree, readBranches, renameWorktreeBranch, deleteWorktreeBranch, switchWorktreeBranch, createWorktreeBranch, readBranchChangeStashFiles, readBranchChangeStashDiff, restoreBranchChangeStash, discardBranchChangeStash, readDiff, readHistory, readCommitHistory, readHistoryCommitInfo, canDiscard, discardChanges, commitFiles, commitLines, fetchBranch, fetchAndPullWorktree, pushBranch, revertPendingCommit, revertHistoryCommit, absoluteFilePath, openInCode, desktopPath } = require('./worktree');
 const {
   addSavedWorktree,
   findSavedWorktreeGroup,
@@ -275,6 +275,154 @@ app.whenReady().then(async () => {
       ...await readBranches(worktree),
     })));
     return { results };
+  });
+
+  function validBranchActionRequest(selection) {
+    return selection && typeof selection.path === 'string' && selection.path.length <= 32_768 &&
+      typeof selection.name === 'string' && selection.name.length > 0 && selection.name.length <= 1024 && !selection.name.includes('\0') &&
+      ['local', 'remote'].includes(selection.kind) &&
+      typeof selection.expectedHash === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(selection.expectedHash) &&
+      (selection.currentBranch === null || typeof selection.currentBranch === 'string') &&
+      (selection.currentHead === null || typeof selection.currentHead === 'string' &&
+        /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(selection.currentHead)) &&
+      typeof selection.gitExe === 'string';
+  }
+
+  async function readBranchActionTarget(selection) {
+    const worktree = activeWorktrees.get(selection.path);
+    if (!worktree || !activeSelection?.worktrees.some(({ path }) => path === selection.path)) {
+      return { error: 'El worktree seleccionado ya no está disponible.' };
+    }
+    if (worktree.branch !== selection.currentBranch || worktree.head !== selection.currentHead ||
+        (worktree.gitExe ?? '') !== selection.gitExe) {
+      return { error: 'El worktree cambió. Actualiza el repositorio y vuelve a intentarlo.' };
+    }
+    const available = await readBranches(worktree);
+    if (available.error) return available;
+    const branch = available.branches.find(({ name, kind }) => name === selection.name && kind === selection.kind);
+    if (!branch || branch.hash !== selection.expectedHash) {
+      return { error: 'La rama cambió o ya no está disponible. Actualiza la lista de ramas.' };
+    }
+    return { worktree, branch };
+  }
+
+  async function applyBranchOperation(path, active, result) {
+    const original = activeWorktrees.get(path);
+    if (activeSelection !== active || !original) {
+      return { error: 'El repositorio activo cambió. Vuelve a seleccionarlo e inténtalo otra vez.' };
+    }
+    if (result.worktree && !result.worktree.error) {
+      activeWorktrees.set(path, { ...result.worktree, name: original.name ?? null });
+    } else if (result.changed) {
+      const refreshed = await openWorktree(path);
+      if (!refreshed.error) activeWorktrees.set(path, { ...refreshed, name: original.name ?? null });
+    }
+    return result;
+  }
+
+  ipcMain.handle('worktree:branch-menu', async (event, selection) => {
+    if (!isAppWindow(event) || !validBranchActionRequest(selection)) return;
+    if (writing || discarding || fetching) return;
+    const target = await readBranchActionTarget(selection);
+    if (target.error) {
+      await showFileError(target.error);
+      return;
+    }
+    const { worktree, branch } = target;
+    const active = activeSelection;
+    const session = latestOpen;
+    const mutation = !writing && !discarding && !fetching;
+    const operation = {
+      path: worktree.path,
+      name: branch.name,
+      oldName: branch.name,
+      kind: branch.kind,
+      branchName: branch.branchName ?? branch.name,
+      remote: branch.remote,
+      remoteDefault: branch.remoteDefault === true,
+      expectedHash: branch.hash,
+      currentBranch: worktree.branch ?? null,
+      currentHead: worktree.head ?? null,
+      gitExe: worktree.gitExe ?? '',
+    };
+    Menu.buildFromTemplate([
+      {
+        label: 'Renombrar',
+        enabled: mutation && !branch.remoteDefault,
+        click: () => {
+          if (activeSelection === active && session === latestOpen && !writing && !discarding && !fetching) {
+            window.webContents.send('worktree:branch-rename-request', operation);
+          }
+        },
+      },
+      {
+        label: 'Copiar nombre',
+        click: () => {
+          if (session === latestOpen && !window.isDestroyed()) clipboard.writeText(branch.name);
+        },
+      },
+      { type: 'separator' },
+      {
+        label: 'Eliminar',
+        enabled: mutation && !branch.current && !branch.remoteDefault,
+        click: () => { void confirmBranchDelete(worktree, operation, active, session); },
+      },
+    ]).popup({ window });
+  });
+
+  async function confirmBranchDelete(worktree, selection, active, session) {
+    if (writing || discarding || fetching || session !== latestOpen || activeSelection !== active) return;
+    writing = true;
+    try {
+      const isRemote = selection.kind === 'remote';
+      const confirmed = await showAppDialog({
+        title: 'Eliminar rama',
+        message: isRemote
+          ? `¿Eliminar ${selection.name} del servidor?`
+          : `¿Eliminar la rama local ${selection.name}?`,
+        detail: isRemote
+          ? 'Esta acción elimina la rama compartida en el remoto y puede afectar a otras personas. No se modificará una rama local relacionada.'
+          : 'Git solo permitirá eliminarla si ya está integrada. La rama no se forzará ni se borrarán sus commits.',
+        action: 'Eliminar rama',
+        confirm: true,
+      });
+      if (!confirmed || session !== latestOpen || activeSelection !== active) return;
+      const current = activeWorktrees.get(selection.path);
+      if (!current) return;
+      const result = await deleteWorktreeBranch(current, selection);
+      const applied = await applyBranchOperation(selection.path, active, result);
+      if (session !== latestOpen || window.isDestroyed()) return;
+      if (applied.changed || applied.worktree) {
+        window.webContents.send('worktree:changed');
+        window.webContents.send('worktree:branches-changed');
+      }
+      if (applied.error) await showFileError(applied.error);
+    } catch {
+      if (session === latestOpen) await showFileError('No se pudo eliminar la rama.');
+    } finally {
+      writing = false;
+    }
+  }
+
+  ipcMain.handle('worktree:rename-branch', async (event, selection) => {
+    if (!isAppWindow(event) || !validBranchActionRequest(selection) ||
+        typeof selection.newName !== 'string' || !selection.newName || selection.newName.length > 1024 || selection.newName.includes('\0')) {
+      return { error: 'No se pudo renombrar la rama.' };
+    }
+    if (writing || discarding || fetching) return { error: 'Espera a que termine la operación en curso.' };
+    const target = await readBranchActionTarget(selection);
+    if (target.error) return target;
+    const { worktree } = target;
+    const active = activeSelection;
+    writing = true;
+    try {
+      const result = await renameWorktreeBranch(worktree, selection);
+      return applyBranchOperation(selection.path, active, result);
+    } catch {
+      return { error: 'No se pudo renombrar la rama.' };
+    } finally {
+      writing = false;
+    }
   });
 
   ipcMain.handle('worktree:switch-branch', async (event, selection) => {

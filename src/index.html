@@ -73,6 +73,25 @@
     </form>
   </dialog>
 
+  <dialog id="rename-branch-dialog" class="rename-dialog create-branch-dialog" aria-labelledby="rename-branch-title">
+    <form id="rename-branch-form">
+      <header class="create-branch-header">
+        <h2 id="rename-branch-title">Renombrar rama</h2>
+        <button id="close-rename-branch" class="dialog-close" type="button" aria-label="Cerrar">×</button>
+      </header>
+      <div class="create-branch-body">
+        <label id="rename-branch-label" for="rename-branch-name">Nombre</label>
+        <input id="rename-branch-name" name="name" type="text" maxlength="1024" autocomplete="off" spellcheck="false" required>
+        <p id="rename-branch-description" class="create-branch-base"></p>
+        <p id="rename-branch-error" class="create-branch-error" role="alert" hidden></p>
+      </div>
+      <footer class="create-branch-actions">
+        <button id="cancel-rename-branch" class="secondary-button" type="button">Cancelar</button>
+        <button id="submit-rename-branch" type="submit" disabled>Renombrar</button>
+      </footer>
+    </form>
+  </dialog>
+
   <dialog id="app-dialog" class="rename-dialog" aria-labelledby="app-dialog-title" aria-describedby="app-dialog-message app-dialog-detail">
     <div class="app-dialog-content">
       <h2 id="app-dialog-title"></h2>

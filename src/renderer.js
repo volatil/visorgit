@@ -18,6 +18,14 @@ const createBranchWorktree = document.querySelector('#create-branch-worktree');
 const createBranchCancel = document.querySelector('#cancel-create-branch');
 const createBranchClose = document.querySelector('#close-create-branch');
 const createBranchSubmit = document.querySelector('#submit-create-branch');
+const renameBranchDialog = document.querySelector('#rename-branch-dialog');
+const renameBranchForm = document.querySelector('#rename-branch-form');
+const renameBranchName = document.querySelector('#rename-branch-name');
+const renameBranchDescription = document.querySelector('#rename-branch-description');
+const renameBranchError = document.querySelector('#rename-branch-error');
+const renameBranchCancel = document.querySelector('#cancel-rename-branch');
+const renameBranchClose = document.querySelector('#close-rename-branch');
+const renameBranchSubmit = document.querySelector('#submit-rename-branch');
 const branchRelativeTime = new Intl.RelativeTimeFormat('es', { numeric: 'always' });
 const stashDateTime = new Intl.DateTimeFormat('es', { dateStyle: 'medium', timeStyle: 'short' });
 const changesGroup = document.querySelector('#changes-group');
@@ -182,6 +190,8 @@ let stashDiffRevision = 0;
 let branchEntries = [];
 let branchListRevision = 0;
 let createBranchBusy = false;
+let renameBranchBusy = false;
+let pendingBranchRename;
 let opening = false;
 let writing = false;
 let checkingRemote = false;
@@ -439,7 +449,14 @@ branch.addEventListener('keydown', (event) => {
 });
 branchOptions.addEventListener('click', (event) => {
   const button = event.target.closest('.branch-option[data-branch-name]');
-  if (button && !button.disabled) void switchBranchFromList(button);
+  if (button && button.dataset.current !== 'true' && !button.disabled) void switchBranchFromList(button);
+});
+branchOptions.addEventListener('contextmenu', (event) => {
+  const button = event.target.closest('.branch-option[data-branch-name]');
+  if (!button) return;
+  event.preventDefault();
+  event.stopPropagation();
+  void window.visorgit.showBranchMenu(branchSelectionFromButton(button));
 });
 branchSearch.addEventListener('input', renderBranchOptions);
 createBranchButton.addEventListener('click', openCreateBranchDialog);
@@ -461,6 +478,31 @@ createBranchForm.addEventListener('submit', (event) => {
   event.preventDefault();
   void submitCreateBranch();
 });
+renameBranchCancel.addEventListener('click', () => renameBranchDialog.close('cancel'));
+renameBranchClose.addEventListener('click', () => renameBranchDialog.close('cancel'));
+renameBranchDialog.addEventListener('cancel', (event) => {
+  if (renameBranchBusy) event.preventDefault();
+});
+renameBranchDialog.addEventListener('close', () => {
+  pendingBranchRename = undefined;
+  renameBranchName.value = '';
+  renameBranchName.disabled = false;
+  renameBranchCancel.disabled = false;
+  renameBranchClose.disabled = false;
+  renameBranchSubmit.disabled = true;
+  renameBranchSubmit.textContent = 'Renombrar';
+  if (!branchPicker.hidden) branchSearch.focus();
+  else branch.focus();
+});
+renameBranchForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  void submitRenameBranch();
+});
+renameBranchName.addEventListener('input', (event) => {
+  if (!event.isComposing) normalizeRenameBranchInput();
+});
+renameBranchName.addEventListener('compositionend', normalizeRenameBranchInput);
+window.visorgit.onBranchRenameRequested(openRenameBranchDialog);
 branchPicker.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || branchPopup.hidden) return;
   event.preventDefault();
@@ -1620,6 +1662,110 @@ async function submitCreateBranch() {
   }
 }
 
+function branchSelectionFromButton(button) {
+  return {
+    path: button.dataset.path,
+    name: button.dataset.branchName,
+    kind: button.dataset.branchKind,
+    branchName: button.dataset.branchShortName,
+    remote: button.dataset.remote,
+    remoteDefault: button.dataset.remoteDefault === 'true',
+    expectedHash: button.dataset.branchHash,
+    currentBranch: button.dataset.currentBranch || null,
+    currentHead: button.dataset.currentHead || null,
+    gitExe: button.dataset.gitExe ?? '',
+  };
+}
+
+function openRenameBranchDialog(selection) {
+  if (!selection || !['local', 'remote'].includes(selection.kind) || writing || opening || renameBranchBusy || !activeView?.members.some(({ path }) => path === selection.path)) return;
+  closeBranchPicker();
+  pendingBranchRename = { ...selection };
+  renameBranchName.value = selection.kind === 'remote' ? selection.branchName : selection.name;
+  renameBranchName.disabled = false;
+  renameBranchCancel.disabled = false;
+  renameBranchClose.disabled = false;
+  renameBranchSubmit.textContent = 'Renombrar';
+  renameBranchError.textContent = '';
+  renameBranchError.hidden = true;
+  renameBranchDescription.textContent = selection.kind === 'remote'
+    ? `Se cambiará ${selection.name} en el servidor. No se modificará una rama local relacionada.`
+    : `Se cambiará el nombre local de ${selection.name}. El remoto no se modificará.`;
+  normalizeRenameBranchInput();
+  renameBranchDialog.returnValue = '';
+  renameBranchDialog.showModal();
+  renameBranchName.focus();
+  renameBranchName.select();
+}
+
+function normalizeRenameBranchInput() {
+  const original = renameBranchName.value;
+  const result = normalizeBranchNameInput(
+    original,
+    renameBranchName.selectionStart,
+    renameBranchName.selectionEnd,
+    renameBranchName.selectionDirection,
+  );
+  if (result.value !== original) {
+    renameBranchName.value = result.value;
+    renameBranchName.setSelectionRange(result.selectionStart, result.selectionEnd, result.selectionDirection);
+  }
+  const valid = normalizeBranchName(renameBranchName.value);
+  renameBranchSubmit.disabled = renameBranchBusy || !pendingBranchRename || !valid || valid !== renameBranchName.value;
+}
+
+async function submitRenameBranch() {
+  if (renameBranchSubmit.disabled || renameBranchBusy || writing || !pendingBranchRename) return;
+  const session = worktreeSession;
+  const selection = { ...pendingBranchRename, newName: normalizeBranchName(renameBranchName.value) };
+  renameBranchBusy = true;
+  writing = true;
+  renameBranchError.textContent = '';
+  renameBranchError.hidden = true;
+  renameBranchSubmit.textContent = 'Renombrando…';
+  renameBranchName.disabled = true;
+  renameBranchCancel.disabled = true;
+  renameBranchClose.disabled = true;
+  updateSavedWorktreeButtons();
+  updateGitButtons();
+  try {
+    const result = await window.visorgit.renameWorktreeBranch(selection);
+    if (session !== worktreeSession) return;
+    if (result.error) {
+      if (result.changed) {
+        renameBranchDialog.close('changed');
+        await refreshWorktree();
+        showWorktreeError(result.error);
+      } else {
+        renameBranchError.textContent = result.error;
+        renameBranchError.hidden = false;
+      }
+      return;
+    }
+    renameBranchDialog.close('renamed');
+    await refreshWorktree();
+    if (session === worktreeSession) {
+      const target = selection.kind === 'remote' ? `${selection.remote}/${selection.newName}` : selection.newName;
+      operationStatus.textContent = `Rama renombrada a ${target}.`;
+    }
+  } catch {
+    renameBranchError.textContent = 'No se pudo renombrar la rama.';
+    renameBranchError.hidden = false;
+  } finally {
+    const refreshBranches = !renameBranchDialog.open && ['renamed', 'changed'].includes(renameBranchDialog.returnValue);
+    writing = false;
+    renameBranchBusy = false;
+    renameBranchName.disabled = false;
+    renameBranchCancel.disabled = false;
+    renameBranchClose.disabled = false;
+    renameBranchSubmit.textContent = 'Renombrar';
+    updateSavedWorktreeButtons();
+    updateGitButtons();
+    if (renameBranchDialog.open) normalizeRenameBranchInput();
+    else if (refreshBranches && session === worktreeSession && !branchPicker.hidden) void openBranchPicker();
+  }
+}
+
 async function openBranchPicker() {
   if (branchPicker.hidden || !activeView?.members.length || writing || opening || checkingRemote) return;
   branchSearch.value = '';
@@ -1707,15 +1853,18 @@ function renderBranchOptions() {
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'branch-option';
-        button.disabled = item.current;
         button.dataset.path = member.path;
         button.dataset.branchName = item.name;
         button.dataset.branchKind = item.kind;
+        button.dataset.branchShortName = item.branchName ?? item.name;
+        button.dataset.remote = item.remote ?? '';
+        button.dataset.remoteDefault = String(item.remoteDefault === true);
+        button.dataset.branchHash = item.hash ?? '';
         button.dataset.current = String(item.current);
         button.dataset.currentBranch = member.branch ?? '';
         button.dataset.currentHead = member.head ?? '';
         button.dataset.gitExe = member.gitExe ?? '';
-        button.title = item.current ? 'Rama actual' : `Cambiar a ${item.name}`;
+        button.title = item.current ? 'Rama actual · clic derecho para acciones' : `Clic para cambiar a ${item.name} · clic derecho para acciones`;
         if (item.current) button.setAttribute('aria-current', 'true');
         const marker = document.createElement('span');
         marker.className = 'branch-option-marker';
@@ -1741,7 +1890,7 @@ function renderBranchOptions() {
 }
 
 async function switchBranchFromList(button) {
-  if (writing || opening || checkingRemote || button.disabled) return;
+  if (writing || opening || checkingRemote || button.disabled || button.dataset.current === 'true') return;
   const session = worktreeSession;
   const selection = {
     path: button.dataset.path,
@@ -1757,8 +1906,6 @@ async function switchBranchFromList(button) {
   branchEmpty.dataset.state = 'loading';
   branchEmpty.textContent = `Cambiando a ${selection.name}…`;
   branchEmpty.hidden = false;
-  for (const option of branchOptions.querySelectorAll('.branch-option')) option.disabled = true;
-
   try {
     let result = await window.visorgit.switchWorktreeBranch(selection);
     if (session !== worktreeSession) return;
@@ -1799,11 +1946,6 @@ async function switchBranchFromList(button) {
     writing = false;
     updateSavedWorktreeButtons();
     updateGitButtons();
-    if (!branchPopup.hidden) {
-      for (const option of branchOptions.querySelectorAll('.branch-option')) {
-        option.disabled = option.dataset.current === 'true';
-      }
-    }
   }
 }
 
@@ -2069,6 +2211,9 @@ function refreshWorktree() {
 
 window.addEventListener('focus', refreshWorktree);
 window.visorgit.onWorktreeChanged(refreshWorktree);
+window.visorgit.onBranchesChanged(() => {
+  if (!branchPopup.hidden) void openBranchPicker();
+});
 window.visorgit.onHistoryReverted(() => {
   setRepositoryTab(changesTab);
   changesTab.focus();

@@ -614,12 +614,13 @@ async function readWorktree(repo, verifiedLocation) {
 async function readBranches(repo) {
   try {
     const output = await git(repo, [
-      'for-each-ref', '--format=%(refname)%00%(symref)%00%(committerdate:unix)', 'refs/heads', 'refs/remotes',
+      'for-each-ref', '--format=%(refname)%00%(symref)%00%(committerdate:unix)%00%(objectname)', 'refs/heads', 'refs/remotes',
     ]);
+    const configuredRemotes = (await git(repo, ['remote'])).toString('utf8').split(/\r?\n/).filter(Boolean);
     let remoteDefaultRef;
     const branches = output.toString('utf8').split('\n').flatMap((line) => {
       if (!line) return [];
-      const [ref, symref, timestamp] = line.replace(/\r$/, '').split('\0');
+      const [ref, symref, timestamp, hash] = line.replace(/\r$/, '').split('\0');
       if (!ref) return [];
       if (symref) {
         if (ref.startsWith('refs/remotes/') && ref.endsWith('/HEAD') && symref.startsWith('refs/remotes/')) {
@@ -630,15 +631,31 @@ async function readBranches(repo) {
       const updatedAt = /^\d+$/.test(timestamp ?? '') ? Number(timestamp) : null;
       if (ref.startsWith('refs/heads/')) {
         const name = ref.slice('refs/heads/'.length);
-        return [{ name, kind: 'local', current: name === repo.branch, updatedAt, default: false }];
+        return [{ name, kind: 'local', current: name === repo.branch, updatedAt, hash, default: false }];
       }
       if (ref.startsWith('refs/remotes/')) {
-        return [{ name: ref.slice('refs/remotes/'.length), kind: 'remote', current: false, updatedAt, default: false }];
+        const name = ref.slice('refs/remotes/'.length);
+        const remote = configuredRemotes
+          .filter((candidate) => name.startsWith(`${candidate}/`))
+          .sort((left, right) => right.length - left.length)[0];
+        const remoteName = remote ?? name.slice(0, name.indexOf('/'));
+        const branchName = remote ? name.slice(remote.length + 1) : name.slice(name.indexOf('/') + 1);
+        return [{
+          name,
+          kind: 'remote',
+          current: false,
+          updatedAt,
+          hash,
+          remote: remoteName,
+          branchName,
+          remoteDefault: ref === remoteDefaultRef,
+          default: false,
+        }];
       }
       return [];
     });
     if (repo.branch && !branches.some(({ name, kind }) => kind === 'local' && name === repo.branch)) {
-      branches.push({ name: repo.branch, kind: 'local', current: true, updatedAt: null, default: false });
+      branches.push({ name: repo.branch, kind: 'local', current: true, updatedAt: null, hash: repo.head, default: false });
     }
     const remoteDefaultName = /^refs\/remotes\/[^/]+\/(.+)$/.exec(remoteDefaultRef ?? '')?.[1];
     const defaultBranch = branches.find(({ name, kind }) => kind === 'local' && name === remoteDefaultName) ??
@@ -653,6 +670,189 @@ async function readBranches(repo) {
   } catch (error) {
     return { error: error.killed ? 'Git tardó demasiado en listar las ramas.' : 'No se pudieron leer las ramas de Git.' };
   }
+}
+
+function validBranchHash(hash) {
+  return typeof hash === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(hash);
+}
+
+async function validateBranchMutation(repo, selection) {
+  const current = await openWorktree(repo.path);
+  if (current.error) return { error: current.error };
+  if (current.branch !== selection.currentBranch || current.head !== selection.currentHead ||
+      (current.gitExe ?? '') !== selection.gitExe || current.branch !== repo.branch || current.head !== repo.head ||
+      (current.gitExe ?? '') !== (repo.gitExe ?? '')) {
+    return { error: 'La rama o el último commit cambió. Actualiza el repositorio e inténtalo de nuevo.' };
+  }
+
+  const available = await readBranches(current);
+  if (available.error) return available;
+  const branch = available.branches.find(({ name, kind }) => name === selection.oldName && kind === selection.kind);
+  if (!branch) return { error: 'La rama ya no está disponible. Actualiza la lista de ramas.' };
+  if (!validBranchHash(selection.expectedHash) || branch.hash !== selection.expectedHash) {
+    return { error: 'La referencia de la rama cambió. Actualiza la lista de ramas e inténtalo de nuevo.' };
+  }
+  return { current, branch, branches: available.branches };
+}
+
+async function validatedBranchName(repo, value) {
+  const name = normalizeBranchName(value);
+  if (!name || name !== value) return undefined;
+  try {
+    const checked = (await git(repo, ['check-ref-format', '--branch', name])).toString('utf8').trim();
+    return checked === name ? name : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function remoteBranchHead(repo, remote, name) {
+  const output = await git(repo, ['ls-remote', '--heads', '--', remote, `refs/heads/${name}`]);
+  const wantedRef = `refs/heads/${name}`;
+  const line = output.toString('utf8').split(/\r?\n/).find((entry) => entry.endsWith(`\t${wantedRef}`));
+  return line?.slice(0, line.indexOf('\t'));
+}
+
+async function remoteDefaultBranch(repo, remote) {
+  const output = await git(repo, ['ls-remote', '--symref', '--', remote, 'HEAD']);
+  const line = output.toString('utf8').split(/\r?\n/).find((entry) => entry.endsWith('\tHEAD') && entry.startsWith('ref: '));
+  return /^ref: refs\/heads\/(.+)\tHEAD$/.exec(line ?? '')?.[1];
+}
+
+function remoteBranchRef(remote, name) {
+  return `refs/remotes/${remote}/${name}`;
+}
+
+async function remoteTrackingHash(repo, ref) {
+  const output = await git(repo, ['for-each-ref', '--format=%(refname)%00%(objectname)', ref]);
+  const line = output.toString('utf8').split(/\r?\n/).find((entry) => entry.startsWith(`${ref}\0`));
+  return line?.slice(ref.length + 1);
+}
+
+async function updateRemoteTrackingRef(repo, remote, oldName, newName, hash) {
+  const oldRef = remoteBranchRef(remote, oldName);
+  if (newName) {
+    const newRef = remoteBranchRef(remote, newName);
+    const currentNew = await remoteTrackingHash(repo, newRef);
+    if (currentNew && currentNew !== hash) throw new Error('La referencia remota nueva cambió.');
+    if (!currentNew) await git(repo, ['update-ref', newRef, hash]);
+  }
+  const currentOld = await remoteTrackingHash(repo, oldRef);
+  if (currentOld && currentOld !== hash) throw new Error('La referencia remota anterior cambió.');
+  if (currentOld) await git(repo, ['update-ref', '-d', oldRef, hash]);
+}
+
+async function renameWorktreeBranch(repo, selection) {
+  const validated = await validateBranchMutation(repo, selection);
+  if (validated.error) return validated;
+  const { current, branch, branches } = validated;
+  const newName = await validatedBranchName(current, selection.newName);
+  if (!newName) return { error: 'El nombre de la rama no es válido.' };
+  if (newName === (branch.kind === 'remote' ? branch.branchName : branch.name)) {
+    return { worktree: current, branch: current.branch, unchanged: true };
+  }
+
+  if (branch.kind === 'local') {
+    if (branches.some(({ name, kind }) => kind === 'local' && name === newName)) {
+      return { error: 'Ya existe una rama local con ese nombre.' };
+    }
+    try {
+      await git(current, ['branch', '--move', '--', branch.name, newName]);
+    } catch {
+      return { error: 'No se pudo renombrar la rama local. Puede estar abierta en otro worktree.' };
+    }
+  } else {
+    const remote = branch.remote;
+    const oldName = branch.branchName;
+    if (!remote || !oldName || branch.remoteDefault) {
+      return { error: branch.remoteDefault
+        ? 'No se puede renombrar la rama predeterminada remota desde VisorGit. Cambia primero la rama predeterminada en el servidor.'
+        : 'No se pudo identificar el remoto de esta rama.' };
+    }
+    if (branches.some(({ name, kind }) => kind === 'remote' && name === `${remote}/${newName}`)) {
+      return { error: 'Ya existe una referencia local con ese nombre remoto. Actualiza las ramas e inténtalo de nuevo.' };
+    }
+    try {
+      if (await remoteDefaultBranch(current, remote) === oldName) {
+        return { error: 'No se puede renombrar la rama predeterminada remota desde VisorGit. Cambia primero la rama predeterminada en el servidor.' };
+      }
+      const remoteHead = await remoteBranchHead(current, remote, oldName);
+      if (remoteHead !== selection.expectedHash) {
+        return { error: 'La rama remota cambió o ya no existe. Actualiza las ramas e inténtalo de nuevo.' };
+      }
+      if (await remoteBranchHead(current, remote, newName)) {
+        return { error: 'Ya existe una rama con ese nombre en el remoto.' };
+      }
+      await git(current, [
+        'push', '--atomic',
+        `--force-with-lease=refs/heads/${oldName}:${selection.expectedHash}`,
+        `--force-with-lease=refs/heads/${newName}:`,
+        '--', remote,
+        `${selection.expectedHash}:refs/heads/${newName}`,
+        `:refs/heads/${oldName}`,
+      ], false, [], false);
+      try {
+        await updateRemoteTrackingRef(current, remote, oldName, newName, selection.expectedHash);
+      } catch {
+        return { error: 'La rama se renombró en el servidor, pero no se pudieron actualizar las referencias locales. Actualiza las ramas.' , changed: true };
+      }
+    } catch (error) {
+      return { error: error.killed
+        ? 'Git tardó demasiado en renombrar la rama remota.'
+        : 'No se pudo renombrar la rama remota. El servidor debe admitir actualizaciones atómicas y la rama debe seguir sin cambios.' };
+    }
+  }
+
+  const updated = await openWorktree(current.path);
+  if (updated.error) return { error: 'La rama se renombró, pero no se pudo actualizar la vista.', changed: true };
+  return { worktree: updated, branch: updated.branch };
+}
+
+async function deleteWorktreeBranch(repo, selection) {
+  const validated = await validateBranchMutation(repo, selection);
+  if (validated.error) return validated;
+  const { current, branch } = validated;
+
+  if (branch.kind === 'local') {
+    try {
+      await git(current, ['branch', '--delete', '--', branch.name]);
+    } catch {
+      return { error: 'No se pudo eliminar la rama local. Debe estar integrada y no estar activa en ningún worktree.' };
+    }
+  } else {
+    const { remote, branchName } = branch;
+    if (!remote || !branchName || branch.remoteDefault) {
+      return { error: branch.remoteDefault
+        ? 'No se puede eliminar la rama predeterminada remota desde VisorGit.'
+        : 'No se pudo identificar el remoto de esta rama.' };
+    }
+    try {
+      if (await remoteDefaultBranch(current, remote) === branchName) {
+        return { error: 'No se puede eliminar la rama predeterminada remota desde VisorGit.' };
+      }
+      const remoteHead = await remoteBranchHead(current, remote, branchName);
+      if (remoteHead !== selection.expectedHash) {
+        return { error: 'La rama remota cambió o ya no existe. Actualiza las ramas e inténtalo de nuevo.' };
+      }
+      await git(current, [
+        'push', `--force-with-lease=refs/heads/${branchName}:${selection.expectedHash}`,
+        '--', remote, `:refs/heads/${branchName}`,
+      ], false, [], false);
+      try {
+        await updateRemoteTrackingRef(current, remote, branchName, undefined, selection.expectedHash);
+      } catch {
+        return { error: 'La rama se eliminó en el servidor, pero no se pudo actualizar la referencia local. Actualiza las ramas.', changed: true };
+      }
+    } catch (error) {
+      return { error: error.killed
+        ? 'Git tardó demasiado en eliminar la rama remota.'
+        : 'No se pudo eliminar la rama remota. Puede haber cambiado, estar protegida o no permitir borrados.' };
+    }
+  }
+
+  const updated = await openWorktree(current.path);
+  if (updated.error) return { error: 'La rama se eliminó, pero no se pudo actualizar la vista.', changed: true };
+  return { worktree: updated, branch: updated.branch };
 }
 
 async function switchWorktreeBranch(repo, selection) {
@@ -1283,6 +1483,8 @@ async function revertLatestCommit(worktree, selection, pendingOnly) {
 module.exports = {
   openWorktree,
   readBranches,
+  renameWorktreeBranch,
+  deleteWorktreeBranch,
   switchWorktreeBranch,
   createWorktreeBranch,
   readBranchChangeStashFiles,
