@@ -74,6 +74,10 @@ const savedRepoOptions = document.querySelector('#saved-repo-options');
 const savedRepoEmpty = document.querySelector('#saved-repo-empty');
 const workspace = document.querySelector('.workspace');
 const changesPanel = document.querySelector('.changes');
+const toolbar = changesPanel.querySelector('.toolbar');
+new ResizeObserver(() => {
+  toolbar.style.setProperty('--toolbar-height', toolbar.getBoundingClientRect().height + 'px');
+}).observe(toolbar);
 const workspaceSplitter = document.querySelector('#workspace-splitter');
 const repositoryActions = document.querySelector('#repository-actions');
 const repositoryMenu = document.querySelector('#repository-menu');
