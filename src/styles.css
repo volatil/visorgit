@@ -181,9 +181,13 @@ form { max-width: 800px; }
 .saved-repo-trigger {
   font: inherit;
 }
-.saved-repo-trigger:enabled:hover, .saved-repo-trigger[aria-expanded='true'],
-.branch:hover, .branch[aria-expanded='true'] { background: #1e2732; }
-.saved-repo-trigger:disabled { background: transparent; color: var(--muted); cursor: default; opacity: .75; }
+.toolbar :is(.saved-repo-trigger, .branch):enabled:hover,
+.toolbar :is(.saved-repo-trigger, .branch):enabled[aria-expanded='true'] { background: #1e2732; }
+.toolbar :is(.saved-repo-trigger, .branch):disabled {
+  background: transparent;
+  color: inherit;
+  cursor: default;
+}
 .selector-icon { display: block; width: 18px; height: 18px; color: #d2d9e2; }
 .selector-copy { display: flex; flex-direction: column; min-width: 0; gap: 4px; }
 .selector-heading { overflow: hidden; color: var(--muted); font: 11px/1.1 'Segoe UI', sans-serif; text-overflow: ellipsis; white-space: nowrap; }
