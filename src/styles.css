@@ -942,7 +942,6 @@ button.revert-pending:enabled:hover { border-color: #70404a; background: #48252c
   font-size: 13px;
 }
 
-#reload-diff { min-height: 30px; padding: 0 10px; }
 
 .diff-panel { flex: 1; min-height: 0; overflow: auto; }
 

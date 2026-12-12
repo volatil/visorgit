@@ -3,7 +3,6 @@ const diffPath = document.querySelector('#diff-path');
 const diffTabs = document.querySelector('#diff-tabs');
 const diffNotice = document.querySelector('#diff-notice');
 const diffNoticeText = document.querySelector('#diff-notice-text');
-const reloadDiffButton = document.querySelector('#reload-diff');
 const diffPanel = document.querySelector('#diff-panel');
 const diffMessage = document.querySelector('#diff-message');
 const diffContent = document.querySelector('#diff-content');
@@ -420,15 +419,13 @@ function loadDiff(view, keepVisible = false) {
     diffPanel.scrollTo(0, 0);
     renderDiff({ message: 'Leyendo diff…' });
   }
-  reloadDiffButton.disabled = true;
   diffPanel.setAttribute('aria-busy', 'true');
 
   reading.done = requestDiff(selected.worktreePath, selected.file, view).then((result) => {
     if (diffSelection !== selected || selected.reading !== reading) return;
     diffPanel.setAttribute('aria-busy', 'false');
-    reloadDiffButton.disabled = false;
     if (result.error && keepVisible) {
-      showDiffNotice('No se pudo recargar el diff. Puedes volver a intentarlo.');
+      showDiffNotice('No se pudo actualizar el diff.');
       return;
     }
     selected.view = view;
@@ -470,7 +467,7 @@ async function checkVisibleDiff() {
 
   const { file, view, fingerprint } = selected;
   if (!file.views.includes(view)) {
-    showDiffNotice('Cambió el estado de este archivo. Recarga el diff para ver el estado actual.');
+    loadDiff(file.views[0], true);
     return;
   }
 
@@ -478,8 +475,7 @@ async function checkVisibleDiff() {
   if (diffSelection !== selected || selected.file !== file || selected.reading !== reading) return;
 
   if (result.error) showDiffNotice('No se pudo comprobar si el diff cambió.');
-  else if (result.fingerprint !== fingerprint) showDiffNotice('El diff cambió desde que lo abriste.');
-  else showDiffNotice();
+  else if (result.fingerprint !== fingerprint) loadDiff(view, true);
 }
 
 async function checkSavedDiffLines() {
@@ -496,11 +492,6 @@ async function checkSavedDiffLines() {
   updateGitButtons();
   showWorktreeError('El diff cambió. Vuelve a seleccionar las líneas.');
 }
-
-reloadDiffButton.addEventListener('click', () => {
-  const { file, view } = diffSelection;
-  loadDiff(file.views.includes(view) ? view : file.views[0], true);
-});
 
 diffTabs.addEventListener('keydown', (event) => {
   const tabs = [...diffTabs.children];
