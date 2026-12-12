@@ -13,8 +13,7 @@
 
 ## Ideas por implementar
 
-- [ ] AI para generar commit
-- [ ] boton temporal para recargar la aplicacion
+- ✅ AI para generar commit
 
 ### Repositorios y flujo de trabajo
 
