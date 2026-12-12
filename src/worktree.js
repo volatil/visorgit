@@ -781,7 +781,21 @@ async function readWorktree(repo, verifiedLocation) {
   try {
     const stdout = await git(repo, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all']);
     const status = parseStatus(stdout);
+    const mayHaveEmptyDiff = (file) => file.worktreeStatus === 'M' &&
+      !file.submodule && !file.conflict && !file.unsupportedPath;
+    if (status.files.some(mayHaveEmptyDiff)) {
+      // Status can report a modified file whose content matches the index after normalization.
+      const diff = await git(repo, ['diff', '--name-only', '-z', '--no-ext-diff', '--no-textconv', '--no-renames', '--'])
+        .catch(() => null);
+      if (diff) {
+        const changed = new Set(diff.toString('utf8').split('\0'));
+        for (const file of status.files) {
+          if (mayHaveEmptyDiff(file) && !changed.has(file.path)) file.worktreeStatus = null;
+        }
+      }
+    }
     for (const file of status.files) file.views = diffViews(file);
+    status.files = status.files.filter(({ views }) => views.length);
     const [push, stashes] = await Promise.all([
       readPushState(repo, status).catch(() => null),
       listBranchChangeStashes(repo, status.branch, status.head).catch(() => []),
