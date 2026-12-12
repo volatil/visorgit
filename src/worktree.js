@@ -126,7 +126,7 @@ async function git(repo, args, acceptChanges = false, environment = [], literalP
 }
 
 function githubCredentialPaths(commitUrl) {
-  const commit = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/commit\/(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.exec(commitUrl ?? '');
+  const commit = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)(?:\/commit\/(?:[a-f0-9]{40}|[a-f0-9]{64}))?$/i.exec(commitUrl ?? '');
   if (!commit) return [];
   const path = `${commit[1]}/${commit[2]}`;
   return [path, `${path}.git`];
@@ -1256,15 +1256,23 @@ function isCommitHash(hash) {
   return typeof hash === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(hash);
 }
 
-function githubCommitUrl(remoteUrl, hash) {
+function githubRepoUrl(remoteUrl) {
   const scp = /^(?:git@)?github\.com:([\w.-]+)\/([\w.-]+)$/i.exec(remoteUrl);
   const uri = /^(?:https?:\/\/github\.com|ssh:\/\/git@github\.com(?::22)?|ssh:\/\/git@ssh\.github\.com:443)\/([\w.-]+)\/([\w.-]+)\/?$/i.exec(remoteUrl);
   const match = scp ?? uri;
-  if (!match || !isCommitHash(hash)) return undefined;
+  if (!match) return undefined;
   const [, owner, repository] = match;
   const name = repository.replace(/\.git$/i, '');
   if (!name || [owner, name].some((part) => part === '.' || part === '..')) return undefined;
-  return `https://github.com/${owner}/${name}/commit/${hash}`;
+  return `https://github.com/${owner}/${name}`;
+}
+
+async function readGithubRepo(path) {
+  const repo = await cloneGitEnvironment(path);
+  if (!repo.path) return;
+  const output = await git(repo, ['remote', 'get-url', '--', 'origin']).catch(() => null);
+  const url = githubRepoUrl(output?.toString().trim() ?? '');
+  if (url) return { repo, url };
 }
 
 async function readHistoryCommitInfo(worktree, hash) {
@@ -1283,8 +1291,8 @@ async function readHistoryCommitInfo(worktree, hash) {
       if (!remote || remote === '.') continue;
       const result = await git(worktree, ['remote', 'get-url', '--', remote]).catch(() => null);
       if (!result) continue;
-      const url = githubCommitUrl(result.toString().trim(), hash);
-      if (url) return { hash, message, url };
+      const url = githubRepoUrl(result.toString().trim());
+      if (url) return { hash, message, url: `${url}/commit/${hash}` };
     }
     return { hash, message };
   } catch {
@@ -1673,6 +1681,7 @@ module.exports = {
   readCommitHistory,
   readHistoryCommitInfo,
   readGithubHttpsCredential,
+  readGithubRepo,
   canDiscard,
   discardChanges,
   canCommitFile,

@@ -48,6 +48,8 @@
       const button = document.createElement('button');
       button.type = 'button';
       button.textContent = repo.name;
+      const icon = repositoryVisibilityIcon(repo.private);
+      if (icon) button.prepend(icon);
       button.setAttribute('aria-pressed', String(selected === repo));
       if (repo.private) button.title = 'Repositorio privado';
       button.addEventListener('click', () => {

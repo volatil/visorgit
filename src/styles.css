@@ -235,7 +235,8 @@ form { max-width: 800px; }
   cursor: pointer;
 }
 .saved-repo-member { padding-inline-start: 24px; }
-.saved-repo-name { min-width: 0; }
+.saved-repo-name { min-width: 0; overflow-wrap: anywhere; }
+.repo-visibility-icon { width: 16px; height: 16px; margin-inline-end: 7px; vertical-align: -3px; }
 .saved-repo-count { flex: none; color: var(--muted); font: 11px 'Segoe UI', sans-serif; }
 .saved-repo-option:hover, .saved-repo-option[aria-selected='true'] { background: #28394f; }
 .saved-repo-option:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
@@ -488,7 +489,8 @@ body.resizing-panels, body.resizing-panels * { cursor: col-resize !important; us
   cursor: default;
   opacity: 1;
 }
-.branch-option-marker { color: #d6e5f7; text-align: center; }
+.branch-option-marker { display: grid; place-items: center; color: #d6e5f7; font-size: 16px; }
+.branch-option-marker .selector-icon { width: 16px; height: 16px; color: inherit; }
 .branch-option-name { min-width: 0; overflow-wrap: anywhere; }
 .branch-option-age { color: var(--muted); font: 12px 'Segoe UI', sans-serif; text-align: right; white-space: nowrap; }
 .branch-option-error { padding: 6px 8px; color: var(--error); font-size: 12px; }

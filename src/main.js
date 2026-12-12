@@ -5,6 +5,7 @@ const { join, posix } = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { createAvatarLoader } = require('./github-avatar');
 const { createCloneService } = require('./clone-repositories');
+const { readGithubRepo } = require('./worktree');
 const { openWorktree, readBranches, renameWorktreeBranch, deleteWorktreeBranch, switchWorktreeBranch, createWorktreeBranch, readBranchChangeStashFiles, readBranchChangeStashDiff, restoreBranchChangeStash, discardBranchChangeStash, readDiff, readHistory, readCommitHistory, readHistoryCommitInfo, readGithubHttpsCredential, canDiscard, discardChanges, commitFiles, commitLines, fetchBranch, fetchAndPullWorktree, pushBranch, revertPendingCommit, revertHistoryCommit, absoluteFilePath, openInCode, desktopPath } = require('./worktree');
 const {
   addSavedWorktree,
@@ -124,6 +125,17 @@ app.whenReady().then(async () => {
   }
 
   const cloneService = createCloneService();
+  ipcMain.handle('worktree:visibility', async (event, path) => {
+    if (!isAppWindow(event) || !savedWorktrees.some(saved => saved.path === path)) return null;
+    try {
+      const remote = await readGithubRepo(path);
+      if (!remote) return null;
+      return await cloneService.visibility(new URL(remote.url).pathname.slice(1),
+        () => readGithubHttpsCredential(remote.repo, remote.url));
+    } catch {
+      return null;
+    }
+  });
   ipcMain.handle('clone:list', async (event) => {
     if (!isAppWindow(event)) return { error: 'Ventana no autorizada.' };
     return cloneService.list().catch(() => ({ error: 'No se pudieron consultar las cuentas de GitHub.' }));

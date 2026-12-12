@@ -362,6 +362,29 @@ function renderSavedRepoOptions() {
   savedRepoEmpty.hidden = savedRepoOptions.childElementCount > 0;
 }
 
+function repositoryVisibilityIcon(restricted) {
+  if (typeof restricted !== 'boolean') return null;
+  const namespace = 'http://www.w3.org/2000/svg';
+  const icon = document.createElementNS(namespace, 'svg');
+  icon.classList.add('repo-visibility-icon');
+  icon.setAttribute('viewBox', '0 0 24 24');
+  icon.setAttribute('fill', 'none');
+  icon.setAttribute('stroke', 'currentColor');
+  icon.setAttribute('stroke-width', '1.8');
+  icon.setAttribute('stroke-linecap', 'round');
+  icon.setAttribute('stroke-linejoin', 'round');
+  icon.setAttribute('role', 'img');
+  icon.setAttribute('aria-label', restricted ? 'Repositorio privado' : 'Repositorio público');
+  const path = document.createElementNS(namespace, 'path');
+  path.setAttribute('d', restricted
+    ? 'M7 10V7a5 5 0 0 1 10 0v3 M6 10h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Z'
+    : 'M5 18V5a2 2 0 0 1 2-2h12v14H7a2 2 0 0 0 0 4h12 M10 18v4l2-1 2 1v-4');
+  icon.append(path);
+  return icon;
+}
+
+const savedRepoVisibility = new Map();
+
 function appendSavedRepoOption(value, label, { title, count, child = false, accessibleLabel }) {
   const item = document.createElement('li');
   item.className = 'saved-repo-option';
@@ -376,6 +399,15 @@ function appendSavedRepoOption(value, label, { title, count, child = false, acce
   name.className = 'saved-repo-name';
   name.textContent = label;
   item.append(name);
+  if (title && !savedRepoPopup.hidden) {
+    if (!savedRepoVisibility.has(value)) {
+      savedRepoVisibility.set(value, window.visorgit.readWorktreeVisibility(value).catch(() => null));
+    }
+    void savedRepoVisibility.get(value).then(restricted => {
+      const icon = repositoryVisibilityIcon(restricted);
+      if (icon && name.isConnected) name.prepend(icon);
+    });
+  }
   if (count) {
     const total = document.createElement('span');
     total.className = 'saved-repo-count';
@@ -1914,7 +1946,8 @@ function renderBranchOptions() {
         if (item.current) button.setAttribute('aria-current', 'true');
         const marker = document.createElement('span');
         marker.className = 'branch-option-marker';
-        marker.textContent = item.current ? '✓' : '';
+        if (item.current) marker.textContent = '✓';
+        else marker.append(branch.querySelector('.selector-icon').cloneNode(true));
         marker.setAttribute('aria-hidden', 'true');
         const name = document.createElement('span');
         name.className = 'branch-option-name';

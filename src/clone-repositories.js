@@ -27,7 +27,7 @@ function createCloneService() {
   let pending;
   async function githubRequest(path, token) {
     const response = await fetch('https://api.github.com' + path, {
-      headers: { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json', 'User-Agent': 'VisorGit' },
+      headers: { ...(token ? { Authorization: 'Bearer ' + token } : {}), Accept: 'application/vnd.github+json', 'User-Agent': 'VisorGit' },
       redirect: 'error', signal: AbortSignal.timeout(15_000),
     });
     if (!response.ok) throw new Error('GitHub rechazó la consulta');
@@ -74,6 +74,17 @@ function createCloneService() {
   }
 
   return {
+    async visibility(name, readCredential) {
+      const known = catalog.get(name.toLowerCase());
+      if (known) return known.private;
+      const resource = '/repos/' + name.split('/').map(encodeURIComponent).join('/');
+      const publicResponse = await githubRequest(resource).catch(() => null);
+      const token = publicResponse ? undefined : await readCredential();
+      const response = publicResponse ?? (token && await githubRequest(resource, token));
+      if (!response) return null;
+      const { private: restricted } = await response.json();
+      return typeof restricted === 'boolean' ? restricted : null;
+    },
     list() {
       pending ??= refresh().finally(() => { pending = undefined; });
       return pending;
