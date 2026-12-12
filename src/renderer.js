@@ -33,6 +33,7 @@ const changesTabCount = document.querySelector('#changes-tab-count');
 const selectAllFiles = document.querySelector('#select-all-files');
 const fileSelectionLabel = document.querySelector('#file-selection-label');
 const message = document.querySelector('#message');
+const cleanWorktree = document.querySelector('#clean-worktree');
 const errorMessage = document.querySelector('#error');
 const files = document.querySelector('#files');
 const commitForm = document.querySelector('#commit-form');
@@ -1057,7 +1058,10 @@ function updateGitButtons() {
     : 'Archivos con cambios';
   commitButton.disabled = busy || (!partial && !checkedFiles.size) || !commitMessage.value.trim();
   aiCommitButton.disabled = busy || generatingCommitMessage || !activeView;
-  pushButton.disabled = busy || !pendingBranches().length;
+  const hasPendingPush = pendingBranches().length > 0;
+  pushButton.disabled = busy || !hasPendingPush;
+  cleanWorktree.hidden = busy || total > 0 || hasPendingPush ||
+    !members.length || members.some(({ error }) => error);
   fetchButton.disabled = busy || checkingRemote || !members.length;
   fetchCount.hidden = !incoming;
   fetchCount.textContent = incoming;
@@ -1676,8 +1680,7 @@ function renderWorktree(result) {
   renderPendingCommits();
   renderBranchIndicator([result]);
   renderBranchStashAccess([result]);
-  message.hidden = result.files.length > 0;
-  message.textContent = 'El árbol de trabajo está limpio.';
+  message.hidden = true;
 
   const rows = document.createDocumentFragment();
   const focusedId = document.activeElement?.dataset.fileId;
