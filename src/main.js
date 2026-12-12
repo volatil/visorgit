@@ -15,6 +15,7 @@ const {
   removeSavedWorktree,
   renameSavedWorktree,
   saveWorktrees,
+  writeJsonAtomically,
 } = require('./saved-worktrees');
 
 const page = 'visorgit://app/index.html';
@@ -125,6 +126,37 @@ app.whenReady().then(async () => {
   }
 
   const cloneService = createCloneService();
+  const visibilityCachePath = join(userData, 'repository-visibility.json');
+  const visibilityData = await readFile(visibilityCachePath, 'utf8').then(JSON.parse).catch(() => null);
+  const visibilityRemotes = new Map();
+  const visibilityPaths = new Map();
+  const visibilityRequests = new Map();
+  const visibilityMaxAge = 30 * 60_000;
+  for (const [name, entry] of Object.entries(visibilityData?.remotes ?? {})) {
+    if (typeof entry?.restricted === 'boolean' && Number.isFinite(entry.checkedAt)) visibilityRemotes.set(name, entry);
+  }
+  for (const [path, name] of Object.entries(visibilityData?.paths ?? {})) {
+    if (visibilityRemotes.has(name)) visibilityPaths.set(path, name);
+  }
+  let visibilityWrite = Promise.resolve();
+  function persistVisibility() {
+    visibilityWrite = visibilityWrite.then(() => {
+      const paths = savedWorktrees.flatMap(({ path }) => visibilityPaths.has(path) ? [[path, visibilityPaths.get(path)]] : []);
+      const remotes = [...new Set(paths.map(([, name]) => name))]
+        .filter(name => visibilityRemotes.has(name)).map(name => [name, visibilityRemotes.get(name)]);
+      return writeJsonAtomically(visibilityCachePath, {
+        paths: Object.fromEntries(paths),
+        remotes: Object.fromEntries(remotes),
+      });
+    }).catch(() => {});
+  }
+  ipcMain.handle('worktree:cached-visibility', (event) => {
+    if (!isAppWindow(event)) return [];
+    return savedWorktrees.flatMap(({ path }) => {
+      const restricted = visibilityRemotes.get(visibilityPaths.get(path))?.restricted;
+      return typeof restricted === 'boolean' ? [[path, restricted]] : [];
+    });
+  });
   ipcMain.handle('worktree:saved-status', async (event) => {
     if (!isAppWindow(event)) return [];
     const paths = savedWorktrees.map(({ path }) => path);
@@ -148,9 +180,27 @@ app.whenReady().then(async () => {
     if (!isAppWindow(event) || !savedWorktrees.some(saved => saved.path === path)) return null;
     try {
       const remote = await readGithubRepo(path);
-      if (!remote) return null;
-      return await cloneService.visibility(new URL(remote.url).pathname.slice(1),
-        () => readGithubHttpsCredential(remote.repo, remote.url));
+      if (!remote) return visibilityRemotes.get(visibilityPaths.get(path))?.restricted ?? null;
+      const name = new URL(remote.url).pathname.slice(1).toLowerCase();
+      if (visibilityPaths.get(path) !== name) {
+        visibilityPaths.set(path, name);
+        persistVisibility();
+      }
+      const cached = visibilityRemotes.get(name);
+      if (cached && Date.now() - cached.checkedAt < visibilityMaxAge) return cached.restricted;
+      if (!visibilityRequests.has(name)) {
+        const request = cloneService.visibility(name, () => readGithubHttpsCredential(remote.repo, remote.url))
+          .then(restricted => {
+            if (typeof restricted !== 'boolean') return cached?.restricted ?? null;
+            visibilityRemotes.set(name, { restricted, checkedAt: Date.now() });
+            persistVisibility();
+            return restricted;
+          })
+          .catch(() => cached?.restricted ?? null)
+          .finally(() => visibilityRequests.delete(name));
+        visibilityRequests.set(name, request);
+      }
+      return await visibilityRequests.get(name);
     } catch {
       return null;
     }
@@ -283,6 +333,8 @@ app.whenReady().then(async () => {
       }
 
       savedWorktrees = removeSavedWorktree(savedWorktrees, path);
+      visibilityPaths.delete(path);
+      persistVisibility();
       const viewCleared = Boolean(activeSelection?.worktrees.some(worktree => worktree.path === path));
       if (viewCleared) {
         latestOpen += 1;
@@ -907,7 +959,7 @@ app.whenReady().then(async () => {
     }
   }
 
-  const loadAvatar = createAvatarLoader((url, options) => net.fetch(url, options));
+  const loadAvatar = createAvatarLoader((url, options) => net.fetch(url, options), join(userData, 'history-avatars.json'));
 
   async function copyHistorySha(path, hash, session) {
     const worktree = activeWorktrees.get(path);

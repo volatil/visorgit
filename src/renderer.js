@@ -384,6 +384,43 @@ function repositoryVisibilityIcon(restricted) {
 }
 
 const savedRepoVisibility = new Map();
+let savedRepoVisibilityRevision = 0;
+
+function renderSavedRepoVisibility(item, restricted) {
+  const name = item.querySelector('.saved-repo-name');
+  name.querySelector('.repo-visibility-icon')?.remove();
+  const icon = repositoryVisibilityIcon(restricted);
+  if (icon) name.prepend(icon);
+}
+
+function setSavedRepoVisibility(path, restricted) {
+  savedRepoVisibility.set(path, restricted);
+  for (const item of savedRepoOptions.children) {
+    if (item.dataset.savedRepoValue === path) renderSavedRepoVisibility(item, restricted);
+  }
+}
+
+async function refreshSavedRepoVisibility() {
+  const revision = ++savedRepoVisibilityRevision;
+  const paths = savedWorktrees.map(({ path }) => path);
+  let next = 0;
+  async function scan() {
+    while (next < paths.length && revision === savedRepoVisibilityRevision) {
+      const path = paths[next++];
+      const restricted = await window.visorgit.readWorktreeVisibility(path).catch(() => null);
+      if (revision === savedRepoVisibilityRevision && savedWorktrees.some(saved => saved.path === path)) {
+        setSavedRepoVisibility(path, restricted);
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(4, paths.length) }, scan));
+}
+
+void window.visorgit.readCachedWorktreeVisibility().then(entries => {
+  for (const [path, restricted] of entries) {
+    if (!savedRepoVisibility.has(path)) setSavedRepoVisibility(path, restricted);
+  }
+}).catch(() => {});
 let savedRepoStatuses = new Map();
 let savedRepoStatusRequest = 0;
 
@@ -438,15 +475,7 @@ function appendSavedRepoOption(value, label, { title, count, child = false, acce
   name.className = 'saved-repo-name';
   name.textContent = label;
   item.append(name);
-  if (title && !savedRepoPopup.hidden) {
-    if (!savedRepoVisibility.has(value)) {
-      savedRepoVisibility.set(value, window.visorgit.readWorktreeVisibility(value).catch(() => null));
-    }
-    void savedRepoVisibility.get(value).then(restricted => {
-      const icon = repositoryVisibilityIcon(restricted);
-      if (icon && name.isConnected) name.prepend(icon);
-    });
-  }
+  if (title) renderSavedRepoVisibility(item, savedRepoVisibility.get(value));
   if (count) {
     const total = document.createElement('span');
     total.className = 'saved-repo-count';
@@ -464,11 +493,13 @@ function openSavedRepoPicker() {
   savedRepoSearch.value = '';
   renderSavedRepoOptions();
   savedRepoSearch.focus();
+  void refreshSavedRepoVisibility();
   void refreshSavedRepoStatuses();
 }
 
 function closeSavedRepoPicker(returnFocus = false) {
   if (savedRepoPopup.hidden) return;
+  savedRepoVisibilityRevision += 1;
   savedRepoPopup.hidden = true;
   savedRepoTrigger.setAttribute('aria-expanded', 'false');
   if (returnFocus) savedRepoTrigger.focus();

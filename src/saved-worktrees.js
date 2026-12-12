@@ -58,10 +58,14 @@ async function readSavedWorktreeGroup(worktrees, openWorktree) {
 }
 
 async function saveWorktrees(filePath, worktrees) {
+  return writeJsonAtomically(filePath, { version: 2, repositories: worktrees });
+}
+
+async function writeJsonAtomically(filePath, value) {
   await mkdir(dirname(filePath), { recursive: true });
   const temporaryPath = `${filePath}.${randomUUID()}.tmp`;
   try {
-    await writeFile(temporaryPath, JSON.stringify({ version: 2, repositories: worktrees }, null, 2), {
+    await writeFile(temporaryPath, JSON.stringify(value, null, 2), {
       encoding: 'utf8',
       flag: 'wx',
     });
@@ -111,6 +115,7 @@ function renameSavedWorktree(worktrees, path, name) {
 }
 
 module.exports = {
+  writeJsonAtomically,
   addSavedWorktree,
   findSavedWorktreeGroup,
   groupSavedWorktrees,
