@@ -9,8 +9,10 @@ function handleKeyboardShortcut(event, {
   dialogOpen,
   commitEnabled,
   pushEnabled,
+  fetchEnabled,
   onCommit,
   onPush,
+  onFetch,
   onOpenProjects,
   onOpenProject,
   onAdjustZoom,
@@ -36,17 +38,21 @@ function handleKeyboardShortcut(event, {
     return true;
   }
 
+  const key = typeof event.key === 'string' ? event.key.toLowerCase() : undefined;
   const action = event.key === 'Enter'
     ? 'commit'
-    : typeof event.key === 'string' && event.key.toLowerCase() === 'p'
+    : key === 'p'
       ? 'push'
-      : undefined;
+      : key === 'f'
+        ? 'fetch'
+        : undefined;
   if (!action) return false;
 
   event.preventDefault();
   if (event.repeat || dialogOpen) return true;
   if (action === 'commit' && commitEnabled) onCommit();
   if (action === 'push' && pushEnabled) onPush();
+  if (action === 'fetch' && fetchEnabled) onFetch();
   return true;
 }
 

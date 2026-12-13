@@ -1168,8 +1168,10 @@ document.addEventListener('keydown', (event) => {
     dialogOpen: Boolean(document.querySelector('dialog[open]')),
     commitEnabled: !changesView.hidden && !commitButton.disabled,
     pushEnabled: !changesView.hidden && !pushButton.disabled,
+    fetchEnabled: !changesView.hidden && !fetchButton.disabled,
     onCommit: () => commitButton.click(),
     onPush: () => pushButton.click(),
+    onFetch: () => fetchButton.click(),
     onOpenProjects: () => {
       if (savedRepoTrigger.disabled) return;
       if (savedRepoPopup.hidden) openSavedRepoPicker();
