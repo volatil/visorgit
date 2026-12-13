@@ -971,6 +971,8 @@ button.revert-pending:enabled:hover { border-color: #70404a; background: #48252c
 
 
 .diff-panel { flex: 1; min-height: 0; overflow: auto; }
+.diff-image { padding: 16px; text-align: center; }
+.diff-image img { max-width: 100%; height: auto; vertical-align: top; }
 
 .diff-content {
   --gutter-width: 10ch;

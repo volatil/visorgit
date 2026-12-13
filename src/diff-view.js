@@ -5,6 +5,7 @@ const diffNotice = document.querySelector('#diff-notice');
 const diffNoticeText = document.querySelector('#diff-notice-text');
 const diffPanel = document.querySelector('#diff-panel');
 const diffMessage = document.querySelector('#diff-message');
+const diffImage = document.querySelector('#diff-image');
 const diffContent = document.querySelector('#diff-content');
 const diffLines = document.querySelector('#diff-lines');
 const diffLineSelection = document.querySelector('#diff-line-selection');
@@ -109,6 +110,13 @@ function showDiffNotice(text = '') {
   diffNoticeText.textContent = text;
 }
 
+function clearDiffImage() {
+  const image = diffImage.firstElementChild;
+  if (image) URL.revokeObjectURL(image.src);
+  diffImage.replaceChildren();
+  diffImage.hidden = true;
+}
+
 function resetDiff() {
   details.hidden = true;
   diffSelection?.button.setAttribute('aria-pressed', 'false');
@@ -118,6 +126,7 @@ function resetDiff() {
   diffPath.textContent = '';
   diffTabs.replaceChildren();
   diffLines.replaceChildren();
+  clearDiffImage();
   diffPanel.removeAttribute('aria-busy');
 }
 
@@ -242,6 +251,20 @@ function renderDiff(result) {
   diffMessage.classList.toggle('error', Boolean(result.error));
   diffMessage.hidden = !diffMessage.textContent;
   diffContent.hidden = !result.hunks;
+  clearDiffImage();
+  if (result.image) {
+    const image = document.createElement('img');
+    image.alt = diffSelection.file.path;
+    image.addEventListener('error', () => {
+      if (image.parentElement !== diffImage) return;
+      clearDiffImage();
+      diffMessage.textContent = 'No se pudo mostrar la vista previa de la imagen.';
+      diffMessage.hidden = false;
+    }, { once: true });
+    image.src = URL.createObjectURL(new Blob([result.image.bytes], { type: result.image.type }));
+    diffImage.append(image);
+    diffImage.hidden = false;
+  }
   if (!result.hunks) {
     diffLines.replaceChildren();
     updateGitButtons();

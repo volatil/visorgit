@@ -1,6 +1,6 @@
 const { execFile, spawn } = require('node:child_process');
 const { createHash, randomUUID } = require('node:crypto');
-const { lstat, mkdir, mkdtemp, rm, rmdir, stat, unlink, writeFile } = require('node:fs/promises');
+const { lstat, mkdir, mkdtemp, open, realpath, rm, rmdir, stat, unlink, writeFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { dirname, join, posix, win32 } = require('node:path');
 const { promisify } = require('node:util');
@@ -21,6 +21,11 @@ const nativeGitLaunchers = isWindows ? [...new Set([
   ...(process.env.PATH ?? '').split(';').map((directory) => directory.replace(/^"|"$/g, '')),
 ].filter((directory) => /^[a-z]:[\\/]/i.test(directory)).map((directory) => win32.join(directory, 'git.exe')))] : [];
 const gitOptions = { encoding: 'buffer', windowsHide: true, timeout: 30_000, maxBuffer: 32 * 1024 * 1024 };
+const imageTypes = new Map([
+  ['.avif', 'image/avif'], ['.bmp', 'image/bmp'], ['.gif', 'image/gif'],
+  ['.ico', 'image/x-icon'], ['.jpeg', 'image/jpeg'], ['.jpg', 'image/jpeg'],
+  ['.png', 'image/png'], ['.svg', 'image/svg+xml'], ['.webp', 'image/webp'],
+]);
 
 function normalizeWorktreePath(value) {
   if (typeof value !== 'string' || value.includes('\0')) return undefined;
@@ -1188,12 +1193,52 @@ async function createWorktreeBranch(repo, selection) {
   return created;
 }
 
+async function readWorkingImage(repo, path) {
+  if (!isSafeRepoRelativePath(path) || (isWindows && /[\\:]/.test(path))) return;
+  const paths = isWindows ? win32 : posix;
+  const root = await realpath(repo.nativePath ?? await desktopPath(repo.path));
+  const candidate = paths.join(root, path);
+  if (!(await lstat(candidate)).isFile()) return;
+  const resolved = await realpath(candidate);
+  const relative = paths.relative(root, resolved);
+  if (relative === '..' || relative.startsWith('..' + paths.sep) || paths.isAbsolute(relative)) return;
+  const handle = await open(resolved, 'r');
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.size > gitOptions.maxBuffer) return;
+    const stream = handle.createReadStream({ end: gitOptions.maxBuffer, autoClose: false });
+    return Buffer.concat(await stream.toArray());
+  } finally {
+    await handle.close();
+  }
+}
+
+async function readImageDiff(repo, file, view, fingerprintOnly) {
+  const type = imageTypes.get(posix.extname(file.path).toLowerCase());
+  if (!type || file.submodule || view === 'conflict') return;
+  if ((view === 'staged' ? file.indexStatus : file.worktreeStatus) === 'D') return;
+
+  try {
+    const bytes = view === 'staged'
+      ? await git(repo, ['cat-file', 'blob', `:${file.path}`])
+      : await readWorkingImage(repo, file.path);
+    if (!bytes?.length || bytes.length > gitOptions.maxBuffer) return;
+    const fingerprint = 'image-' + createHash('sha256').update(bytes).digest('hex');
+    return fingerprintOnly ? { fingerprint } : { fingerprint, image: { type, bytes } };
+  } catch {
+    return undefined;
+  }
+}
+
 async function readDiff(repo, file, view, fingerprintOnly) {
   if (!file?.views.includes(view)) return { error: 'El estado seleccionado ya no está disponible.' };
   if (file.unsupportedPath) return { error: 'La ruta del archivo no se puede representar en UTF-8.' };
   if (view === 'untracked' && file.path.endsWith('/')) {
     return { fingerprint: 'folder', message: 'Git muestra esta carpeta como una sola entrada sin seguimiento.' };
   }
+
+  const image = await readImageDiff(repo, file, view, fingerprintOnly);
+  if (image) return image;
 
   const args = ['diff', '--patch', '--no-color', '--no-ext-diff', '--no-textconv', '--unified=3', '--submodule=short'];
   const untracked = view === 'untracked';
