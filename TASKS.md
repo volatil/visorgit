@@ -15,8 +15,8 @@
 
 - ✅ AI para generar commit
 - ✅ Visor de imagenes
-- [ ] Buscador de archivos modificados
-- [ ] Al cambiar entre proyectos debe mantener los archivos checked o medio checked al volver al repositorio
+- ✅ Buscador de archivos modificados
+- ✅ Al cambiar entre proyectos debe mantener los archivos checked o medio checked al volver al repositorio
 
 ### Repositorios y flujo de trabajo
 
