@@ -1,3 +1,10 @@
+const zoomActions = new Map([
+  ['+', 'in'],
+  ['=', 'in'],
+  ['-', 'out'],
+  ['0', 'reset'],
+]);
+
 function handleKeyboardShortcut(event, {
   dialogOpen,
   commitEnabled,
@@ -6,8 +13,16 @@ function handleKeyboardShortcut(event, {
   onPush,
   onOpenProjects,
   onOpenProject,
+  onAdjustZoom,
 }) {
   if (!event.ctrlKey || event.altKey || event.metaKey) return false;
+  const zoomAction = zoomActions.get(event.key);
+  if (zoomAction && !(zoomAction === 'reset' && event.shiftKey)) {
+    event.preventDefault();
+    if (!event.repeat) onAdjustZoom?.(zoomAction);
+    return true;
+  }
+
   if (event.shiftKey) {
     if (event.key?.toLowerCase() !== 'a') return false;
     event.preventDefault();

@@ -1164,6 +1164,7 @@ files.addEventListener('keydown', (event) => {
 });
 document.addEventListener('keydown', (event) => {
   keyboardShortcuts.handleKeyboardShortcut(event, {
+    onAdjustZoom: window.visorgit.adjustZoom,
     dialogOpen: Boolean(document.querySelector('dialog[open]')),
     commitEnabled: !changesView.hidden && !commitButton.disabled,
     pushEnabled: !changesView.hidden && !pushButton.disabled,

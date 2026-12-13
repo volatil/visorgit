@@ -15,6 +15,8 @@ npm start
 
 Si Ubuntu muestra un error de `chrome-sandbox`, consulta [Arranque en Ubuntu con AppArmor](#arranque-en-ubuntu-con-apparmor).
 
+Usa **Ctrl + +** o **Ctrl + =** para ampliar toda la interfaz, **Ctrl + -** para reducirla y **Ctrl + 0** para volver al 100 %. VisorGit recuerda el zoom al cerrar la ventana y lo restaura la próxima vez que se abre.
+
 Pulsa **Agregar repositorio** y selecciona la carpeta raíz del worktree. En Linux, selecciona una ruta local, como `/home/paulo/proyecto`. En Windows, puedes seleccionar una carpeta local o escribir una ruta de Ubuntu en la barra de direcciones del selector, como `\\wsl.localhost\Ubuntu\home\paulo\proyecto`. En las unidades de Windows, Visor Git intenta usar Git para Windows y recurre a Git de Ubuntu si la instalación nativa no está disponible o no reconoce el worktree. Si un archivo tiene cambios tanto preparados como pendientes, la misma fila muestra ambos estados.
 
 Los worktrees se guardan automáticamente al abrirlos. En **Repositorios guardados** aparecen agrupados por el nombre de su carpeta final. Al seleccionar una ruta se cargan sus cambios. Al seleccionar un grupo, como **tag_navidad · 3 worktrees**, se cargan los cambios de todos sus worktrees. La flecha junto al selector abre el menú con **Agregar repositorio**, **Renombrar repositorio** y **Remover repositorio**. Remover un repositorio quita su entrada de la lista.

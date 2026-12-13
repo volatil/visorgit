@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('visorgit', {
+  adjustZoom: (action) => ipcRenderer.send('app:adjust-zoom', action),
   onAppDialog: (show) => { ipcRenderer.on('app:dialog', (_event, options) => show(options)); },
   answerAppDialog: (id, accepted) => ipcRenderer.send('app:dialog-response', id, accepted),
   chooseWorktreeFolder: (forClone) => ipcRenderer.invoke('worktree:choose-folder', forClone),

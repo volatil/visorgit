@@ -25,6 +25,7 @@ function createActions(options = {}) {
     onCommit: () => calls.push('commit'),
     onPush: () => calls.push('push'),
     onOpenProjects: () => calls.push('projects'),
+    onAdjustZoom: (action) => calls.push(action),
     ...options,
   };
   return { calls, state };
@@ -96,10 +97,42 @@ test('ignora combinaciones que tienen otros modificadores', () => {
     createEvent('t', { shiftKey: true }),
     createEvent('t', { altKey: true }),
     createEvent('t', { metaKey: true }),
+    createEvent('+', { ctrlKey: false }),
+    createEvent('-', { altKey: true }),
+    createEvent('=', { metaKey: true }),
+    createEvent('0', { shiftKey: true }),
   ];
   const { calls, state } = createActions();
 
   for (const event of events) assert.equal(handleKeyboardShortcut(event, state), false);
   assert.deepEqual(calls, []);
   assert.ok(events.every(({ prevented }) => !prevented));
+});
+
+test('ajusta y restablece el zoom con el teclado incluso dentro de un diálogo', () => {
+  const { calls, state } = createActions({ dialogOpen: true });
+  const events = [
+    createEvent('+', { shiftKey: true }),
+    createEvent('='),
+    createEvent('+', { code: 'NumpadAdd' }),
+    createEvent('-'),
+    createEvent('-', { code: 'NumpadSubtract' }),
+    createEvent('0'),
+    createEvent('0', { code: 'Numpad0' }),
+  ];
+
+  for (const event of events) {
+    assert.equal(handleKeyboardShortcut(event, state), true);
+    assert.equal(event.prevented, true);
+  }
+  assert.deepEqual(calls, ['in', 'in', 'in', 'out', 'out', 'reset', 'reset']);
+});
+
+test('consume la repetición automática sin aplicar otro paso de zoom', () => {
+  const { calls, state } = createActions();
+  const event = createEvent('+', { repeat: true });
+
+  assert.equal(handleKeyboardShortcut(event, state), true);
+  assert.equal(event.prevented, true);
+  assert.deepEqual(calls, []);
 });
