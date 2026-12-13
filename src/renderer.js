@@ -211,6 +211,7 @@ let writing = false;
 let checkingRemote = false;
 let manualFetch = false;
 let checkedFiles = new Set();
+const projectChecks = new Map();
 let rangeSelection = new Set();
 let rangeAnchor;
 const lastRepositoryKey = 'last-repository';
@@ -785,20 +786,33 @@ function resetWorktreeView() {
   filterModifiedFiles();
   pendingCommits.replaceChildren();
   pendingCommits.hidden = true;
-  checkedFiles.clear();
+  checkedFiles = new Set();
+  resetDiff();
   clearSavedDiffLines();
   for (const button of [fetchButton, commitButton, pushButton]) resetButtonFeedback(button);
   operationStatus.textContent = '';
-  resetDiff();
   updateSavedWorktreeButtons();
   updateGitButtons();
 }
 
 function prepareWorktreeOpen(messageText) {
+  if (activeView && (checkedFiles.size || savedDiffLines)) {
+    const key = activeView.type === 'group'
+      ? `group:${activeView.groupName}`
+      : `worktree:${activeView.members[0].path}`;
+    projectChecks.set(key, { checkedFiles, savedDiffLines });
+  }
   opening = true;
   resetWorktreeView();
   message.textContent = messageText;
   message.hidden = false;
+}
+
+function restoreProjectChecks(key) {
+  const saved = projectChecks.get(key);
+  if (!saved) return;
+  ({ checkedFiles, savedDiffLines } = saved);
+  projectChecks.delete(key);
 }
 
 function finishWorktreeOpen() {
@@ -2404,7 +2418,9 @@ async function openSavedGroup(groupName) {
     if (result.error) showWorktreeError(result.error);
     else {
       worktreeSession = Symbol();
+      restoreProjectChecks(`group:${result.groupName}`);
       renderWorktreeGroup(result.groupName, result.members);
+      await checkSavedDiffLines();
       if (result.members.some(({ error }) => !error)) {
         localStorage.setItem(lastRepositoryKey, `group:${result.groupName}`);
       }
@@ -2427,7 +2443,9 @@ async function openSelectedWorktree(path) {
     if (result.error) showWorktreeError(result.error);
     else {
       worktreeSession = Symbol();
+      restoreProjectChecks(`worktree:${result.path}`);
       renderWorktree(result);
+      await checkSavedDiffLines();
       localStorage.setItem(lastRepositoryKey, result.path);
       if (result.saveError) showWorktreeError(result.saveError);
       renderSavedWorktrees(await window.visorgit.getSavedWorktrees(), result.path);
