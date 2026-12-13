@@ -36,6 +36,10 @@ const message = document.querySelector('#message');
 const cleanWorktree = document.querySelector('#clean-worktree');
 const errorMessage = document.querySelector('#error');
 const files = document.querySelector('#files');
+const fileSearchRow = document.querySelector('#file-search-row');
+const fileSearch = document.querySelector('#file-search');
+const fileSearchEmpty = document.querySelector('#file-search-empty');
+const visibleFileRows = '.file-row:not([hidden])';
 const commitForm = document.querySelector('#commit-form');
 const commitMessage = document.querySelector('#commit-message');
 const aiCommitButton = document.querySelector('#ai-commit-message');
@@ -777,6 +781,8 @@ function resetWorktreeView() {
   branchPicker.hidden = true;
   branch.title = '';
   files.replaceChildren();
+  fileSearch.value = '';
+  filterModifiedFiles();
   pendingCommits.replaceChildren();
   pendingCommits.hidden = true;
   checkedFiles.clear();
@@ -968,7 +974,7 @@ function renderFile(file, worktreePath, worktreeLabel = '', showWorktreeContext 
 function handleFileClick(event, file, button, worktreePath, worktreeLabel, showWorktreeContext) {
   const clicked = { worktreePath, fileId: file.id };
   if (event.shiftKey) {
-    const visibleFiles = [...files.querySelectorAll('.file-select')].map((fileButton) => ({
+    const visibleFiles = [...files.querySelectorAll(`${visibleFileRows} .file-select`)].map((fileButton) => ({
       button: fileButton,
       worktreePath: fileButton.dataset.worktreePath,
       fileId: fileButton.dataset.fileId,
@@ -999,13 +1005,26 @@ function updateRangeSelectionStyles() {
 }
 
 function reconcileRangeSelection() {
-  const buttons = [...files.querySelectorAll('.file-select')];
+  const buttons = [...files.querySelectorAll(`${visibleFileRows} .file-select`)];
   const visibleKeys = new Set(buttons.map(({ dataset }) => fileSelectionKey(dataset.worktreePath, dataset.fileId)));
   rangeSelection = new Set([...rangeSelection].filter((key) => visibleKeys.has(key)));
   if (rangeAnchor && !visibleKeys.has(fileSelectionKey(rangeAnchor.worktreePath, rangeAnchor.fileId))) {
     rangeAnchor = undefined;
   }
   updateRangeSelectionStyles();
+}
+
+function filterModifiedFiles() {
+  const query = fileSearch.value.trim().toLowerCase();
+  const rows = files.querySelectorAll('.file-row');
+  let matches = 0;
+  for (const row of rows) {
+    row.hidden = !row.querySelector('.file-path').textContent.toLowerCase().includes(query);
+    if (!row.hidden) matches += 1;
+  }
+  fileSearchRow.hidden = !rows.length && !query;
+  fileSearchEmpty.hidden = !query || matches > 0;
+  reconcileRangeSelection();
 }
 
 function pendingBranches() {
@@ -1050,9 +1069,12 @@ function updateGitButtons() {
   changesGroup.hidden = !isGroup;
   changesGroup.textContent = isGroup ? `Cambios del grupo: ${activeView.groupName}` : '';
   selectAllFiles.hidden = !activeView;
-  selectAllFiles.disabled = busy || !checkboxes.length;
-  selectAllFiles.checked = !partial && checkboxes.length > 0 && selected === checkboxes.length;
-  selectAllFiles.indeterminate = selected > 0 && !selectAllFiles.checked;
+  const visibleCheckboxes = checkboxes.filter((checkbox) => checkbox.closest(visibleFileRows));
+  selectAllFiles.disabled = busy || !visibleCheckboxes.length;
+  selectAllFiles.checked = visibleCheckboxes.length > 0 &&
+    visibleCheckboxes.every((checkbox) => checkbox.checked && !('lineSelection' in checkbox.dataset));
+  selectAllFiles.indeterminate = !selectAllFiles.checked &&
+    visibleCheckboxes.some((checkbox) => checkbox.checked || checkbox.indeterminate);
   fileSelectionLabel.textContent = activeView
     ? `${total} ${total === 1 ? 'archivo modificado' : 'archivos modificados'}${selected ? ` (${selected}/${total} seleccionados)` : ''}`
     : 'Archivos con cambios';
@@ -1188,8 +1210,13 @@ document.addEventListener('keydown', (event) => {
     },
   });
 });
+fileSearch.addEventListener('input', () => {
+  filterModifiedFiles();
+  files.scrollTop = 0;
+  updateGitButtons();
+});
 selectAllFiles.addEventListener('change', () => {
-  const checkboxes = files.querySelectorAll('.commit-file:enabled');
+  const checkboxes = files.querySelectorAll(`${visibleFileRows} .commit-file:enabled`);
   clearLineSelectionFor(checkboxes);
   for (const checkbox of checkboxes) checkbox.checked = selectAllFiles.checked;
   updateGitButtons();
@@ -1701,7 +1728,7 @@ function renderWorktree(result) {
     rows.append(row);
   }
   files.replaceChildren(rows);
-  reconcileRangeSelection();
+  filterModifiedFiles();
   updateGitButtons();
   files.scrollTop = scrollTop;
   focusedButton?.focus({ preventScroll: true });
@@ -2283,7 +2310,7 @@ function renderWorktreeGroup(groupName, members) {
   }
 
   files.replaceChildren(rows);
-  reconcileRangeSelection();
+  filterModifiedFiles();
   updateGitButtons();
   files.scrollTop = scrollTop;
   focusedButton?.focus({ preventScroll: true });
@@ -2461,7 +2488,7 @@ files.addEventListener('contextmenu', (event) => {
   event.preventDefault();
   const target = { path: row.dataset.worktreePath, fileId: row.dataset.fileId };
   const selectedByKey = new Map();
-  for (const fileRow of files.querySelectorAll('.file-row')) {
+  for (const fileRow of files.querySelectorAll(visibleFileRows)) {
     const fileButton = fileRow.querySelector('.file-select');
     const checkbox = fileRow.querySelector('.commit-file');
     if (!fileButton || !(checkbox?.checked || checkbox?.indeterminate || fileButton.classList.contains('range-selected'))) continue;

@@ -277,12 +277,16 @@
       <header class="changes-header">
         <p id="changes-group" class="changes-group" hidden></p>
         <div class="changes-heading">
-          <input id="select-all-files" type="checkbox" aria-label="Seleccionar o deseleccionar todos los archivos disponibles para el commit" aria-controls="files" hidden disabled>
+          <input id="select-all-files" type="checkbox" aria-label="Seleccionar o deseleccionar los archivos visibles para el commit" aria-controls="files" hidden disabled>
           <h2 id="changes-title"><label id="file-selection-label" for="select-all-files">Archivos con cambios</label></h2>
         </div>
       </header>
       <p id="message" class="message" role="status">Selecciona o agrega un repositorio para ver sus cambios.</p>
       <p id="error" class="message error" role="alert" hidden></p>
+      <div id="file-search-row" class="file-search-row" hidden>
+        <input id="file-search" type="search" placeholder="Buscar archivos modificados…" aria-label="Buscar archivos modificados" aria-controls="files" spellcheck="false">
+      </div>
+      <p id="file-search-empty" class="message file-search-row" role="status" hidden>No hay archivos que coincidan con la búsqueda.</p>
       <ul id="files" class="files" aria-labelledby="changes-title"></ul>
       <form id="commit-form" class="push-form">
         <button id="stash-trigger" class="stash-trigger" type="button" aria-expanded="false" aria-controls="stash-view" hidden>
