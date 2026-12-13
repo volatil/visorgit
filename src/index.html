@@ -274,6 +274,9 @@
         <button id="history-tab" type="button" role="tab" aria-selected="false" aria-controls="history-view" tabindex="-1">Historial</button>
       </div>
       <div id="changes-view" class="changes-view" role="tabpanel" aria-labelledby="changes-tab">
+      <div id="file-search-row" class="file-search-row" hidden>
+        <input id="file-search" type="search" placeholder="Buscar archivos modificados…" aria-label="Buscar archivos modificados" aria-controls="files" spellcheck="false">
+      </div>
       <header class="changes-header">
         <p id="changes-group" class="changes-group" hidden></p>
         <div class="changes-heading">
@@ -283,9 +286,6 @@
       </header>
       <p id="message" class="message" role="status">Selecciona o agrega un repositorio para ver sus cambios.</p>
       <p id="error" class="message error" role="alert" hidden></p>
-      <div id="file-search-row" class="file-search-row" hidden>
-        <input id="file-search" type="search" placeholder="Buscar archivos modificados…" aria-label="Buscar archivos modificados" aria-controls="files" spellcheck="false">
-      </div>
       <p id="file-search-empty" class="message file-search-row" role="status" hidden>No hay archivos que coincidan con la búsqueda.</p>
       <ul id="files" class="files" aria-labelledby="changes-title"></ul>
       <form id="commit-form" class="push-form">
