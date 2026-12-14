@@ -206,6 +206,41 @@ function renderLineNumber(row, line, number, selectable, showTick) {
   setDiffLineChecked(button, diffSelection.lines.has(id));
 }
 
+function markChangedParts(code, parts) {
+  const ranges = [];
+  let offset = 0;
+  for (const [text, changed] of parts) {
+    if (changed && text.length) ranges.push({ start: offset, end: offset + text.length });
+    offset += text.length;
+  }
+  if (!ranges.length) return;
+
+  const nodes = [];
+  const walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+  let node;
+  let position = 0;
+  while ((node = walker.nextNode())) {
+    const end = position + node.nodeValue.length;
+    nodes.push({ node, start: position, end });
+    position = end;
+  }
+
+  for (const entry of nodes) {
+    const overlaps = ranges
+      .map(({ start, end }) => [Math.max(start, entry.start), Math.min(end, entry.end)])
+      .filter(([start, end]) => start < end)
+      .sort((left, right) => right[0] - left[0]);
+    let prefix = entry.node;
+    for (const [start, end] of overlaps) {
+      const selected = prefix.splitText(start - entry.start);
+      selected.splitText(end - start);
+      const mark = document.createElement('mark');
+      selected.parentNode.insertBefore(mark, selected);
+      mark.append(selected);
+    }
+  }
+}
+
 function renderLineSource(row, line) {
   const cell = row.insertCell();
   cell.className = 'line-source';
@@ -217,6 +252,7 @@ function renderLineSource(row, line) {
   const code = document.createElement('code');
   if (line.highlighted !== undefined) code.innerHTML = line.highlighted.replaceAll('\r', '␍');
   else code.textContent = line.text.replaceAll('\r', '␍');
+  if (line.parts) markChangedParts(code, line.parts);
   if (line.noNewline) {
     const note = document.createElement('span');
     note.className = 'line-note';

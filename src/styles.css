@@ -1038,6 +1038,9 @@ button.revert-pending:enabled:hover { border-color: #70404a; background: #48252c
 .line-note { margin-left: 2ch; color: var(--muted); font-style: italic; }
 .diff-removed { --gutter: #3b232b; --line: #341c23; --sign: #ffb6c1; }
 .diff-added { --gutter: #1d392d; --line: #173126; --sign: #a3edc6; }
+.diff-removed .line-source mark { background: #a72d3d; color: #fff; }
+.diff-added .line-source mark { background: #167337; color: #fff; }
+.diff-removed .line-source mark span, .diff-added .line-source mark span { color: inherit; }
 
 .diff-content .hljs-comment, .diff-content .hljs-quote, .diff-content .hljs-doctag { color: #6a9955; }
 .diff-content .hljs-keyword, .diff-content .hljs-selector-tag, .diff-content .hljs-literal,

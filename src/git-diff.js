@@ -41,6 +41,49 @@ function highlightHunks(hunks, filePath) {
   }
 }
 
+function markChangedParts(lines) {
+  let removed = [];
+  let added = [];
+
+  function changedParts(before, after) {
+    const beforeCharacters = Array.from(before);
+    const afterCharacters = Array.from(after);
+    let prefix = 0;
+    while (prefix < beforeCharacters.length && prefix < afterCharacters.length &&
+      beforeCharacters[prefix] === afterCharacters[prefix]) prefix += 1;
+    let suffix = 0;
+    while (suffix < beforeCharacters.length - prefix && suffix < afterCharacters.length - prefix &&
+      beforeCharacters[beforeCharacters.length - suffix - 1] === afterCharacters[afterCharacters.length - suffix - 1]) suffix += 1;
+
+    function parts(characters) {
+      return [
+        [characters.slice(0, prefix).join(''), false],
+        [characters.slice(prefix, characters.length - suffix).join(''), true],
+        [characters.slice(characters.length - suffix).join(''), false],
+      ].filter(([text]) => text.length);
+    }
+
+    return [parts(beforeCharacters), parts(afterCharacters)];
+  }
+
+  function annotate() {
+    for (let index = 0; index < Math.min(removed.length, added.length); index += 1) {
+      const before = removed[index];
+      const after = added[index];
+      [before.parts, after.parts] = changedParts(before.text, after.text);
+    }
+    removed = [];
+    added = [];
+  }
+
+  for (const line of lines) {
+    if (line.kind === 'removed') removed.push(line);
+    else if (line.kind === 'added') added.push(line);
+    else annotate();
+  }
+  annotate();
+}
+
 function parseDiff(stdout, fingerprintOnly = false, filePath) {
   const hunks = [];
   let hunk;
@@ -75,6 +118,7 @@ function parseDiff(stdout, fingerprintOnly = false, filePath) {
 
   const fingerprint = createHash('sha256').update(JSON.stringify({ hunks, binary })).digest('hex');
   if (fingerprintOnly) return { fingerprint };
+  for (const { lines } of hunks) markChangedParts(lines);
   highlightHunks(hunks, filePath);
   return { hunks, binary, fingerprint };
 }
