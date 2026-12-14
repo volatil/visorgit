@@ -568,6 +568,15 @@ savedRepoTrigger.addEventListener('click', () => {
   if (savedRepoPopup.hidden) openSavedRepoPicker();
   else closeSavedRepoPicker();
 });
+savedRepoTrigger.addEventListener('contextmenu', (event) => {
+  const path = repositoryActionPath();
+  if (!path) return;
+  event.preventDefault();
+  closeSavedRepoPicker();
+  void window.visorgit.showFileMenu(path, null).catch(() => {
+    showWorktreeError('No se pudo abrir el menú del repositorio.');
+  });
+});
 savedRepoTrigger.addEventListener('keydown', (event) => {
   if (event.key !== 'ArrowDown' || savedRepoTrigger.disabled) return;
   event.preventDefault();

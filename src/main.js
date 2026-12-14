@@ -1179,6 +1179,7 @@ app.whenReady().then(async () => {
   function fileActions(worktree, file, session, fileExists, folderExists = true) {
     const absolute = file ? absoluteFilePath(worktree.path, file.path) : worktree.path;
     const supported = !file?.unsupportedPath;
+    const subject = file ? 'del archivo' : 'del repositorio';
 
     function fileAction(id, label, action, error, enabled = supported) {
       return {
@@ -1197,14 +1198,14 @@ app.whenReady().then(async () => {
     }
 
     return [
-      fileAction('copy-absolute', 'Copiar ruta de archivo', () => clipboard.writeText(absolute), 'No se pudo copiar la ruta al portapapeles.'),
-      fileAction('copy-relative', 'Copiar ruta relativa de archivo', () => clipboard.writeText(file?.path ?? '.'), 'No se pudo copiar la ruta al portapapeles.'),
+      fileAction('copy-absolute', `Copiar ruta ${subject}`, () => clipboard.writeText(absolute), 'No se pudo copiar la ruta al portapapeles.'),
+      fileAction('copy-relative', `Copiar ruta relativa ${subject}`, () => clipboard.writeText(file?.path ?? '.'), 'No se pudo copiar la ruta al portapapeles.'),
       fileAction('open-code', 'Abrir en Visual Studio Code', () => openInCode(absolute),
         process.platform === 'win32'
           ? 'No se pudo abrir el archivo en Visual Studio Code. Comprueba que exista y que el comando code esté disponible en Ubuntu WSL.'
           : 'No se pudo abrir el archivo en Visual Studio Code. Comprueba que exista y que el comando code esté disponible en el PATH.',
         supported && fileExists),
-      fileAction('show-explorer', 'Abrir carpeta del archivo', () => openContainingFolder(absolute, !file), 'No se pudo abrir la carpeta del archivo.',
+      fileAction('show-explorer', file ? 'Abrir carpeta del archivo' : 'Abrir carpeta del repositorio', () => openContainingFolder(absolute, !file), 'No se pudo abrir la carpeta del archivo.',
         supported && folderExists),
     ];
   }
@@ -1216,26 +1217,29 @@ app.whenReady().then(async () => {
     if (action?.enabled) return action.click();
   });
 
-  function showFileContextMenu(actions, discard) {
-    Menu.buildFromTemplate([
-      {
+  function showFileContextMenu(actions, discard, showDiscard = true) {
+    const template = [];
+    if (showDiscard) {
+      template.push({
         label: 'Descartar cambios',
         enabled: Boolean(discard),
         click: discard ?? (() => {}),
-      },
-      { type: 'separator' },
-      ...actions.slice(0, 2),
-      { type: 'separator' },
-      ...actions.slice(2),
-    ]).popup({ window });
+      }, { type: 'separator' });
+    }
+    template.push(...actions.slice(0, 2), { type: 'separator' }, ...actions.slice(2));
+    Menu.buildFromTemplate(template).popup({ window });
   }
 
   ipcMain.handle('worktree:file-menu', async (event, path, fileId, commitHash, selectedFiles) => {
-    if (!isAppWindow(event) || typeof path !== 'string' || typeof fileId !== 'string') return;
+    if (!isAppWindow(event) || typeof path !== 'string' || (fileId !== null && typeof fileId !== 'string')) return;
     if (commitHash === undefined) {
       const target = fileMenuTarget(path, fileId);
       if (!target) return;
       const { worktree, file, session, actions } = target;
+      if (fileId === null) {
+        showFileContextMenu(actions, undefined, false);
+        return;
+      }
       const clickedFileIsSelected = Array.isArray(selectedFiles) && selectedFiles.some((selection) =>
         selection?.path === path && selection?.fileId === fileId);
       const discardTargets = clickedFileIsSelected
@@ -1251,7 +1255,7 @@ app.whenReady().then(async () => {
       const discard = !discarding && !writing && discardTargets.length > 0 && discardTargets.every(Boolean)
         ? () => { void confirmDiscard(session, discardTargets); }
         : undefined;
-      showFileContextMenu(actions, discard);
+      showFileContextMenu(actions, discard, true);
       return;
     }
 
@@ -1269,7 +1273,7 @@ app.whenReady().then(async () => {
       fileInfo(posix.dirname(absolute)),
     ]);
     if (session !== latestOpen || window.isDestroyed()) return;
-    showFileContextMenu(fileActions(worktree, file, session, currentFile?.isFile() === true, currentFolder?.isDirectory() === true));
+    showFileContextMenu(fileActions(worktree, file, session, currentFile?.isFile() === true, currentFolder?.isDirectory() === true), undefined, false);
   });
 
   return window.loadURL(page);
