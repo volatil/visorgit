@@ -76,9 +76,32 @@
 .clone-repositories button[aria-pressed='true'] { background: var(--raised); border-color: var(--focus); }
 
 body {
+  --app-bar-height: 36px;
   height: 100dvh;
   margin: 0;
 }
+
+.app-bar {
+  display: flex;
+  justify-content: flex-end;
+  height: var(--app-bar-height);
+  padding-inline: 5px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.settings-trigger {
+  display: grid;
+  width: 34px;
+  min-height: 0;
+  padding: 0;
+  place-items: center;
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+}
+
+.settings-trigger:enabled:hover { background: var(--raised); color: var(--text); }
 
 .toolbar {
   position: relative;
@@ -127,7 +150,7 @@ form { max-width: 800px; }
   top: calc(100% - 6px);
   right: 12px;
   width: min(260px, calc(100% - 24px));
-  max-height: calc(100dvh - 72px);
+  max-height: calc(100dvh - var(--app-bar-height) - 72px);
   overflow: auto;
   margin: 0;
   padding: 5px;
@@ -207,7 +230,7 @@ form { max-width: 800px; }
   inset: 100% 0 auto;
   display: flex;
   flex-direction: column;
-  height: calc(100dvh - var(--toolbar-height, 0px));
+  height: calc(100dvh - var(--app-bar-height) - var(--toolbar-height, 0px));
   overflow: hidden;
   border: 1px solid var(--border);
   background: var(--surface);
@@ -429,7 +452,7 @@ input:focus-visible, select:focus-visible, button:focus-visible, summary:focus-v
 
 .workspace {
   display: grid;
-  height: 100%;
+  height: calc(100% - var(--app-bar-height));
   grid-template-columns: minmax(225px, var(--left-panel-width, clamp(225px, 34%, 420px))) 8px minmax(0, 1fr);
   min-height: 0;
 }
