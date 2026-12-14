@@ -1,42 +1,47 @@
 const { createHash } = require('node:crypto');
-const { diffChars } = require('diff');
+const hljs = require('highlight.js/lib/common');
+const maxHighlightedCharacters = 250_000;
+const maxHighlightedLineLength = 20_000;
 
-function alternateChanges(lines) {
-  const ordered = [];
-  let removed = [];
-  let added = [];
+const languageByExtension = new Map(Object.entries({
+  '.c': 'c', '.h': 'c', '.cc': 'cpp', '.cpp': 'cpp', '.cxx': 'cpp', '.hpp': 'cpp',
+  '.cs': 'csharp', '.css': 'css', '.go': 'go', '.graphql': 'graphql', '.gql': 'graphql',
+  '.html': 'xml', '.htm': 'xml', '.xhtml': 'xml', '.svg': 'xml', '.xml': 'xml',
+  '.java': 'java', '.js': 'javascript', '.cjs': 'javascript', '.mjs': 'javascript', '.jsx': 'javascript',
+  '.json': 'json', '.jsonc': 'json', '.kt': 'kotlin', '.kts': 'kotlin', '.less': 'less',
+  '.lua': 'lua', '.md': 'markdown', '.mdx': 'markdown', '.php': 'php', '.phtml': 'php',
+  '.pl': 'perl', '.py': 'python', '.rb': 'ruby', '.rs': 'rust', '.scss': 'scss', '.sh': 'bash',
+  '.sql': 'sql', '.swift': 'swift', '.toml': 'ini', '.ts': 'typescript', '.tsx': 'typescript',
+  '.yaml': 'yaml', '.yml': 'yaml', '.twig': 'xml', '.vue': 'xml', '.ps1': 'powershell',
+  '.bat': 'dos', '.cmd': 'dos', '.ini': 'ini', '.conf': 'ini', '.properties': 'properties',
+}));
 
-  function appendChanges() {
-    for (let index = 0; index < Math.max(removed.length, added.length); index += 1) {
-      const before = removed[index];
-      const after = added[index];
-      if (before && after) {
-        const parts = diffChars(before.text, after.text, { maxEditLength: 256, timeout: 15 });
-        if (parts) {
-          before.parts = parts.filter((part) => !part.added).map((part) => [part.value, Boolean(part.removed)]);
-          after.parts = parts.filter((part) => !part.removed).map((part) => [part.value, Boolean(part.added)]);
-        }
-      }
-      if (before) ordered.push(before);
-      if (after) ordered.push(after);
-    }
-    removed = [];
-    added = [];
-  }
-
-  for (const line of lines) {
-    if (line.kind === 'removed') removed.push(line);
-    else if (line.kind === 'added') added.push(line);
-    else {
-      appendChanges();
-      ordered.push(line);
-    }
-  }
-  appendChanges();
-  return ordered;
+function syntaxLanguage(filePath) {
+  const name = filePath.split('/').at(-1).toLowerCase();
+  if (name === 'dockerfile' || name.startsWith('dockerfile.')) return 'dockerfile';
+  if (name === 'makefile' || name === 'gnumakefile') return 'makefile';
+  if (name === '.gitignore' || name === '.dockerignore') return 'ignore';
+  if (name === '.env' || name.startsWith('.env.')) return 'bash';
+  if (name === '.htaccess') return 'apache';
+  return languageByExtension.get(name.slice(name.lastIndexOf('.'))) ?? 'plaintext';
 }
 
-function parseDiff(stdout, fingerprintOnly = false) {
+function highlightHunks(hunks, filePath) {
+  if (!filePath) return;
+  const language = syntaxLanguage(filePath);
+  if (language === 'plaintext' || !hljs.getLanguage(language)) return;
+  let remaining = maxHighlightedCharacters;
+  for (const { lines } of hunks) {
+    for (const line of lines) {
+      if (line.text.length > remaining || line.text.length > maxHighlightedLineLength) continue;
+      line.highlighted = hljs.highlight(line.text, { language, ignoreIllegals: true }).value;
+      remaining -= line.text.length;
+      if (!remaining) return;
+    }
+  }
+}
+
+function parseDiff(stdout, fingerprintOnly = false, filePath) {
   const hunks = [];
   let hunk;
   let before;
@@ -70,7 +75,7 @@ function parseDiff(stdout, fingerprintOnly = false) {
 
   const fingerprint = createHash('sha256').update(JSON.stringify({ hunks, binary })).digest('hex');
   if (fingerprintOnly) return { fingerprint };
-  for (const section of hunks) section.lines = alternateChanges(section.lines);
+  highlightHunks(hunks, filePath);
   return { hunks, binary, fingerprint };
 }
 

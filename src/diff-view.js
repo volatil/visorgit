@@ -215,16 +215,8 @@ function renderLineSource(row, line) {
   sign.setAttribute('aria-hidden', 'true');
   sign.textContent = { added: '+', removed: '−', context: '' }[line.kind];
   const code = document.createElement('code');
-  for (const [text, modified] of line.parts ?? [[line.text, false]]) {
-    const displayed = text.replaceAll('\r', '␍');
-    if (modified) {
-      const mark = document.createElement('mark');
-      mark.textContent = displayed;
-      code.append(mark);
-    } else {
-      code.append(displayed);
-    }
-  }
+  if (line.highlighted !== undefined) code.innerHTML = line.highlighted.replaceAll('\r', '␍');
+  else code.textContent = line.text.replaceAll('\r', '␍');
   if (line.noNewline) {
     const note = document.createElement('span');
     note.className = 'line-note';
@@ -325,6 +317,7 @@ function showDiffRows(body, hunks, selectable = false) {
   }
   const heading = table.tHead.rows[0];
   heading.replaceChildren();
+  table.tHead.hidden = !split;
   for (const label of split ? ['Antes', 'Después'] : ['Antes', 'Después', 'Código']) {
     const th = document.createElement('th');
     th.scope = 'col';
@@ -351,7 +344,7 @@ function showDiffRows(body, hunks, selectable = false) {
     const header = document.createElement('tr');
     header.className = 'diff-hunk';
     const cell = header.insertCell();
-    cell.colSpan = split ? 4 : 3;
+    cell.colSpan = split ? 4 : 2;
     cell.textContent = hunk.header;
     rows.append(header);
     if (split) {
@@ -374,8 +367,8 @@ function showDiffRows(body, hunks, selectable = false) {
       for (const line of hunk.lines) {
         const row = document.createElement('tr');
         row.className = 'diff-' + line.kind;
-        renderLineNumber(row, line, line.before, selectable && line.kind === 'removed', body === diffLines && line.kind === 'removed');
-        renderLineNumber(row, line, line.after, selectable && line.kind === 'added', body === diffLines && line.kind === 'added');
+        const number = line.kind === 'removed' ? line.before : (line.after ?? line.before);
+        renderLineNumber(row, line, number, selectable && line.kind !== 'context', body === diffLines && line.kind !== 'context');
         renderLineSource(row, line);
         rows.append(row);
       }

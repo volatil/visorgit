@@ -549,7 +549,7 @@ async function readBranchChangeStashDiff(repo, selection, path) {
         'diff', ...args, '--find-renames', `${selection.hash}^1`, selection.hash, '--', ...paths,
       ]);
     }
-    const { hunks, binary } = parseDiff(output);
+    const { hunks, binary } = parseDiff(output, false, path);
     if (hunks.length) return { hunks };
     return { message: binary ? 'Archivo binario. Git no ofrece un diff de texto.' : 'Este archivo no tiene cambios de texto en el stash.' };
   } catch (error) {
@@ -1255,7 +1255,7 @@ async function readDiff(repo, file, view, fingerprintOnly) {
 
   try {
     const diff = await git(repo, args, untracked);
-    const { hunks, binary, fingerprint } = parseDiff(diff, fingerprintOnly);
+    const { hunks, binary, fingerprint } = parseDiff(diff, fingerprintOnly, file.path);
     if (fingerprintOnly) return { fingerprint };
     if (hunks.length) return { hunks, fingerprint, selectable: view === 'unstaged' && canCommitLines(file) &&
       Buffer.from(diff.toString('utf8')).equals(diff) };
@@ -1310,7 +1310,7 @@ async function readCommitHistory(worktree, hash, path) {
     }
     if (!isSafeRepoRelativePath(path)) return { error: 'La ruta del archivo no es válida.' };
     const output = await git(worktree, [...args, '--patch', '--no-color', '--no-ext-diff', '--no-textconv', ...revisions, '--', path]);
-    const { hunks, binary } = parseDiff(output);
+    const { hunks, binary } = parseDiff(output, false, path);
     if (hunks.length) return { hunks };
     return { message: binary ? 'Archivo binario. Git no ofrece un diff de texto.' : 'Este archivo no tiene cambios de texto en el commit.' };
   } catch {
