@@ -1,4 +1,4 @@
-const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net, protocol, shell } = require('electron');
+const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net, protocol, screen, shell } = require('electron');
 const { mkdirSync, writeFileSync } = require('node:fs');
 const { lstat, readFile, realpath, stat } = require('node:fs/promises');
 const { dirname, join, posix, resolve } = require('node:path');
@@ -43,12 +43,36 @@ app.whenReady().then(async () => {
   const userData = app.getPath('userData');
   const windowStatePath = join(userData, 'window-state.json');
   const windowState = await readFile(windowStatePath, 'utf8').then(JSON.parse).catch(() => null);
+  const displays = screen.getAllDisplays();
+  const primaryDisplay = screen.getPrimaryDisplay();
+  const savedWidth = Number.isInteger(windowState?.width) && windowState.width >= minWidth ? windowState.width : 1040;
+  const savedHeight = Number.isInteger(windowState?.height) && windowState.height >= minHeight ? windowState.height : 720;
+  const hasSavedPosition = Number.isFinite(windowState?.x) && Number.isFinite(windowState?.y);
+  let initialBounds = { width: savedWidth, height: savedHeight };
+  if (hasSavedPosition) {
+    const savedRect = { x: windowState.x, y: windowState.y, width: savedWidth, height: savedHeight };
+    const savedDisplay = displays.find(({ id }) => id === windowState.displayId);
+    const visibleOnDisplay = displays.some(({ workArea }) =>
+      Math.min(savedRect.x + savedRect.width, workArea.x + workArea.width) - Math.max(savedRect.x, workArea.x) >= 100 &&
+      Math.min(savedRect.y + savedRect.height, workArea.y + workArea.height) - Math.max(savedRect.y, workArea.y) >= 50);
+    const display = savedDisplay ?? (visibleOnDisplay ? screen.getDisplayMatching(savedRect) : primaryDisplay);
+    const { workArea } = display;
+    const minX = workArea.x - savedWidth + 120;
+    const maxX = workArea.x + workArea.width - 120;
+    const minY = workArea.y;
+    const maxY = workArea.y + workArea.height - 48;
+    initialBounds = {
+      x: Math.max(minX, Math.min(windowState.x, maxX)),
+      y: Math.max(minY, Math.min(windowState.y, maxY)),
+      width: Math.min(savedWidth, Math.max(minWidth, workArea.width)),
+      height: Math.min(savedHeight, Math.max(minHeight, workArea.height)),
+    };
+  }
   const savedZoomLevel = windowState?.zoomLevel;
   let zoomLevel = Number.isInteger(savedZoomLevel) &&
     savedZoomLevel >= minZoomLevel && savedZoomLevel <= maxZoomLevel ? savedZoomLevel : 0;
   const window = new BrowserWindow({
-    width: Number.isInteger(windowState?.width) && windowState.width >= minWidth ? windowState.width : 1040,
-    height: Number.isInteger(windowState?.height) && windowState.height >= minHeight ? windowState.height : 720,
+    ...initialBounds,
     minWidth,
     minHeight,
     show: false,
@@ -71,10 +95,11 @@ app.whenReady().then(async () => {
     window.show();
   });
   window.on('close', () => {
-    const { width, height } = window.getNormalBounds();
+    const bounds = window.getNormalBounds();
+    const display = screen.getDisplayMatching(window.getBounds());
     try {
       mkdirSync(userData, { recursive: true });
-      writeFileSync(windowStatePath, JSON.stringify({ width, height, maximized, zoomLevel }));
+      writeFileSync(windowStatePath, JSON.stringify({ ...bounds, displayId: display.id, maximized, zoomLevel }));
     } catch (error) {
       console.error('No se pudo guardar el estado de la ventana.', error);
     }
