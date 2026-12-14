@@ -83,7 +83,22 @@ const savedRepoOptions = document.querySelector('#saved-repo-options');
 const savedRepoEmpty = document.querySelector('#saved-repo-empty');
 const workspace = document.querySelector('.workspace');
 const settingsDialog = document.querySelector('#settings-dialog');
-document.querySelector('#open-settings').addEventListener('click', () => settingsDialog.showModal());
+const wrapDiffLines = document.querySelector('#wrap-diff-lines');
+const wrapDiffPreference = 'visorgit-wrap-diff-lines';
+wrapDiffLines.checked = localStorage.getItem(wrapDiffPreference) !== 'false';
+function applyDiffWrapping() {
+  workspace.classList.toggle('wrap-diff-lines', wrapDiffLines.checked);
+}
+applyDiffWrapping();
+document.querySelector('#open-settings').addEventListener('click', () => {
+  wrapDiffLines.checked = workspace.classList.contains('wrap-diff-lines');
+  settingsDialog.showModal();
+});
+settingsDialog.querySelector('form').addEventListener('submit', (event) => {
+  if (event.submitter?.value !== 'save') return;
+  applyDiffWrapping();
+  localStorage.setItem(wrapDiffPreference, String(wrapDiffLines.checked));
+});
 const changesPanel = document.querySelector('.changes');
 const toolbar = changesPanel.querySelector('.toolbar');
 new ResizeObserver(() => {

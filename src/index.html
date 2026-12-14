@@ -199,23 +199,37 @@
     </div>
   </dialog>
 
-  <dialog id="settings-dialog" class="rename-dialog" aria-labelledby="settings-title">
+  <dialog id="settings-dialog" class="rename-dialog settings-dialog" aria-labelledby="settings-title">
     <form method="dialog">
-      <h2 id="settings-title">Configuración</h2>
-      <div class="rename-actions">
-        <button class="secondary-button" type="submit" autofocus>Cerrar</button>
+      <header class="settings-header">
+        <h2 id="settings-title">Configuración</h2>
+        <button class="settings-trigger" type="submit" value="cancel" aria-label="Cerrar">×</button>
+      </header>
+      <div class="settings-body">
+        <aside class="settings-sidebar" aria-label="Secciones">
+          <span aria-current="true">Apariencia</span>
+        </aside>
+        <section class="settings-content" aria-labelledby="settings-diff-title">
+          <h3 id="settings-diff-title">Visor de cambios</h3>
+          <label class="settings-option">
+            <input id="wrap-diff-lines" type="checkbox" checked autofocus>
+            Ajustar líneas al ancho del panel
+          </label>
+        </section>
       </div>
+      <footer class="rename-actions settings-footer">
+        <button type="submit" value="save">Guardar</button>
+        <button class="secondary-button" type="submit" value="cancel">Cancelar</button>
+      </footer>
     </form>
   </dialog>
 
-  <header class="app-bar">
     <button id="open-settings" class="settings-trigger" type="button" aria-haspopup="dialog" aria-controls="settings-dialog" aria-label="Configuración" title="Configuración">
       <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
         <path d="m9 3-.6 3-2.7-.9-2.4 4.1 2.2 2v1.6l-2.2 2 2.4 4.1 2.7-.9.6 3h6l.6-3 2.7.9 2.4-4.1-2.2-2v-1.6l2.2-2-2.4-4.1-2.7.9-.6-3z"/>
         <circle cx="12" cy="12" r="3"/>
       </svg>
     </button>
-  </header>
   <main class="workspace">
     <section class="changes" aria-labelledby="changes-title">
       <header class="toolbar">
