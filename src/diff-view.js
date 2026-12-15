@@ -19,22 +19,23 @@ const viewLabels = {
 
 let diffSelection;
 let lineDrag;
-let savedDiffLines;
+let savedDiffLines = new Map();
 
 function matchesSavedDiff(path, id) {
-  return savedDiffLines?.path === path && savedDiffLines.id === id;
+  return savedDiffLines.get(fileSelectionKey(path, id));
 }
 
-function clearSavedDiffLines() {
-  if (!savedDiffLines) return;
-  if (diffSelection?.lines === savedDiffLines.lines) {
+function clearSavedDiffLines(path, id) {
+  const saved = matchesSavedDiff(path, id);
+  if (!saved) return;
+  if (diffSelection?.lines === saved.lines) {
     diffSelection.lines.clear();
     for (const button of diffLines.querySelectorAll('.diff-line-toggle[aria-pressed="true"]')) {
       button.setAttribute('aria-pressed', 'false');
       button.closest('td').classList.remove('diff-line-selected');
     }
   }
-  savedDiffLines = undefined;
+  savedDiffLines.delete(fileSelectionKey(path, id));
 }
 
 function setDiffLineChecked(button, checked) {
@@ -133,28 +134,25 @@ function resetDiff() {
 function rememberDiffLines() {
   const selected = diffSelection;
   if (!selected?.lines) return;
+  const key = fileSelectionKey(selected.worktreePath, selected.file.id);
   if (!selected.lines.size) {
-    if (matchesSavedDiff(selected.worktreePath, selected.file.id)) savedDiffLines = undefined;
+    savedDiffLines.delete(key);
     return;
   }
-  if (savedDiffLines?.lines === selected.lines) return;
-  savedDiffLines = {
+  if (savedDiffLines.get(key)?.lines === selected.lines) return;
+  savedDiffLines.set(key, {
     path: selected.worktreePath,
     id: selected.file.id,
     fingerprint: selected.fingerprint,
     lines: selected.lines,
     total: diffLines.querySelectorAll('.diff-line-toggle').length,
-  };
+  });
 }
 
-function partialCommitSelection() {
-  if (!savedDiffLines) return null;
-  return {
-    path: savedDiffLines.path,
-    id: savedDiffLines.id,
-    fingerprint: savedDiffLines.fingerprint,
-    lines: [...savedDiffLines.lines],
-  };
+function partialCommitSelections() {
+  return [...savedDiffLines.values()].map(({ path, id, fingerprint, lines }) => ({
+    path, id, fingerprint, lines: [...lines],
+  }));
 }
 
 function updateDiffLineSelection() {
@@ -267,12 +265,12 @@ function renderDiff(result) {
     const { worktreePath, file, view } = diffSelection;
     const sameFile = matchesSavedDiff(worktreePath, file.id);
     if (sameFile && view === 'unstaged' && result.fingerprint &&
-        (!result.selectable || result.fingerprint !== savedDiffLines.fingerprint)) {
-      clearSavedDiffLines();
+        (!result.selectable || result.fingerprint !== sameFile.fingerprint)) {
+      clearSavedDiffLines(worktreePath, file.id);
       showDiffNotice('El diff cambió. Vuelve a seleccionar las líneas.');
     }
     diffSelection.lines = result.selectable
-      ? (matchesSavedDiff(worktreePath, file.id) ? savedDiffLines.lines : new Set())
+      ? (matchesSavedDiff(worktreePath, file.id)?.lines ?? new Set())
       : null;
   }
   diffMessage.textContent = result.error ?? result.message ?? '';
@@ -531,18 +529,22 @@ async function checkVisibleDiff() {
 }
 
 async function checkSavedDiffLines() {
-  const saved = savedDiffLines;
-  if (!saved) return;
+  const invalidated = await Promise.all([...savedDiffLines.values()].map(checkSavedDiffSelection));
+  if (!invalidated.some(Boolean)) return;
+  updateGitButtons();
+  showWorktreeError('El diff cambió. Vuelve a seleccionar las líneas.');
+}
+
+async function checkSavedDiffSelection(saved) {
   const member = activeView?.members.find(({ path }) => path === saved.path);
   if (!member || member.error) return;
   const file = member.files?.find(({ id }) => id === saved.id);
   const result = file?.views.includes('unstaged')
     ? await requestDiff(saved.path, file, 'unstaged', true)
     : {};
-  if (saved !== savedDiffLines || result.error || result.fingerprint === saved.fingerprint) return;
-  clearSavedDiffLines();
-  updateGitButtons();
-  showWorktreeError('El diff cambió. Vuelve a seleccionar las líneas.');
+  if (saved !== matchesSavedDiff(saved.path, saved.id) || result.error || result.fingerprint === saved.fingerprint) return;
+  clearSavedDiffLines(saved.path, saved.id);
+  return true;
 }
 
 diffTabs.addEventListener('keydown', (event) => {

@@ -823,7 +823,7 @@ function resetWorktreeView() {
   checkedFiles = new Set();
   checkedFileVersions = new Map();
   resetDiff();
-  clearSavedDiffLines();
+  savedDiffLines = new Map();
   for (const button of [fetchButton, commitButton, pushButton]) resetButtonFeedback(button);
   operationStatus.textContent = '';
   updateSavedWorktreeButtons();
@@ -831,7 +831,7 @@ function resetWorktreeView() {
 }
 
 function prepareWorktreeOpen(messageText) {
-  if (activeView && (checkedFiles.size || savedDiffLines)) {
+  if (activeView && (checkedFiles.size || savedDiffLines.size)) {
     const key = activeView.type === 'group'
       ? `group:${activeView.groupName}`
       : `worktree:${activeView.members[0].path}`;
@@ -1123,14 +1123,13 @@ function updateGitButtons() {
   branch.disabled = busy || checkingRemote;
   updateCreateBranchButton();
   rememberDiffLines();
-  const partial = partialCommitSelection();
   for (const button of diffLines.querySelectorAll('.diff-line-toggle')) button.disabled = busy;
   for (const checkbox of checkboxes) {
     checkbox.disabled = writing;
-    const matches = partial && partial.path === checkbox.dataset.path && partial.id === checkbox.dataset.id;
-    if (matches) {
+    const partial = matchesSavedDiff(checkbox.dataset.path, checkbox.dataset.id);
+    if (partial) {
       checkbox.dataset.lineSelection = '';
-      checkbox.checked = partial.lines.length === savedDiffLines.total;
+      checkbox.checked = partial.lines.size === partial.total;
       checkbox.indeterminate = !checkbox.checked;
     } else if ('lineSelection' in checkbox.dataset) {
       delete checkbox.dataset.lineSelection;
@@ -1154,7 +1153,7 @@ function updateGitButtons() {
     }
   }
   updateDiffLineSelection();
-  const selected = partial ? 1 : checkedFiles.size;
+  const selected = savedDiffLines.size + checkedFiles.size;
   const members = activeView?.members ?? [];
   const total = members.reduce((sum, member) => sum + (member.files?.length ?? 0), 0);
   changesTabCount.hidden = total === 0;
@@ -1173,7 +1172,7 @@ function updateGitButtons() {
   fileSelectionLabel.textContent = activeView
     ? `${total} ${total === 1 ? 'archivo modificado' : 'archivos modificados'}${selected ? ` (${selected}/${total} seleccionados)` : ''}`
     : 'Archivos con cambios';
-  commitButton.disabled = busy || (!partial && !checkedFiles.size) || !commitMessage.value.trim();
+  commitButton.disabled = busy || !selected || !commitMessage.value.trim();
   aiCommitButton.disabled = busy || generatingCommitMessage || !activeView;
   const hasPendingPush = pendingBranches().length > 0;
   pushButton.disabled = busy || !hasPendingPush;
@@ -1241,7 +1240,7 @@ function clearLineSelectionFor(checkboxes) {
     if (!('lineSelection' in checkbox.dataset)) continue;
     delete checkbox.dataset.lineSelection;
     checkbox.indeterminate = false;
-    if (matchesSavedDiff(checkbox.dataset.path, checkbox.dataset.id)) clearSavedDiffLines();
+    clearSavedDiffLines(checkbox.dataset.path, checkbox.dataset.id);
   }
 }
 
@@ -1415,28 +1414,31 @@ commitForm.addEventListener('submit', (event) => {
   event.preventDefault();
   if (commitButton.disabled) return;
   const message = commitMessage.value.trim();
-  const partial = partialCommitSelection();
-  const selections = partial ? [partial] : [...files.querySelectorAll('.commit-file:checked')].map(({ dataset }) => ({
+  const partials = partialCommitSelections();
+  const selections = [...files.querySelectorAll('.commit-file:checked:not([data-line-selection])')].map(({ dataset }) => ({
     path: dataset.path,
     id: dataset.id,
   }));
+  selections.push(...partials);
   void runGitOperation(commitButton, {
     working: 'Creando commit local…',
     failure: 'No se pudo confirmar el resultado del commit. Revisa el estado de Git.',
     success: ({ branch }) => `Commit creado en ${branch}.`,
     run: async () => {
-      if (!partial && await uncheckChangedFiles()) {
+      if (await uncheckChangedFiles()) {
         return { error: 'Se desmarcaron archivos que cambiaron. Revisa la selección antes de hacer commit.' };
       }
       const result = await window.visorgit.commitFiles(selections, message);
-      if (partial && result.results?.some((entry) => entry.path === partial.path && !entry.error)) {
-        clearSavedDiffLines();
+      for (const partial of partials) {
+        if (result.results?.some((entry) => entry.path === partial.path && !entry.error)) {
+          clearSavedDiffLines(partial.path, partial.id);
+        }
       }
       return result;
     },
     clearMessage: true,
     afterSuccess: () => {
-      if (partial && diffSelection?.worktreePath === partial.path && diffSelection.file.id === partial.id) {
+      if (partials.some(({ path, id }) => diffSelection?.worktreePath === path && diffSelection.file.id === id)) {
         loadDiff(diffSelection.file.views[0]);
       }
     },

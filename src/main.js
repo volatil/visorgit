@@ -904,16 +904,14 @@ app.whenReady().then(async () => {
       return { error: 'Selecciona archivos y escribe un mensaje para el commit.' };
     }
 
-    if (selections.some((selection) => selection?.lines !== undefined)) {
-      const [selection] = selections;
-      const worktree = activeWorktrees.get(selection?.path);
-      if (selections.length !== 1 || !worktree || typeof selection.id !== 'string' ||
+    const partials = selections.filter((selection) => selection?.lines !== undefined);
+    for (const selection of partials) {
+      if (
           !Array.isArray(selection.lines) || !selection.lines.length ||
           selection.lines.some((line) => typeof line !== 'string' || !/^[+-]\d+$/.test(line)) ||
           typeof selection.fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(selection.fingerprint)) {
-        return { error: 'Selecciona líneas de un solo archivo y vuelve a intentarlo.' };
+        return { error: 'La selección de líneas no es válida. Vuelve a intentarlo.' };
       }
-      return writeWorktrees([worktree], (active) => commitLines(active, selection, message.trim()));
     }
 
     const worktrees = new Map();
@@ -930,6 +928,9 @@ app.whenReady().then(async () => {
     const conflictDetails = [];
     for (const [worktree, selectedIds] of worktrees) {
       const conflicts = worktree.files.filter(({ conflict }) => conflict);
+      if (conflicts.length && partials.some(({ path }) => path === worktree.path)) {
+        return { error: 'Resuelve los conflictos antes de hacer un commit por líneas.' };
+      }
       if (conflicts.some(({ id }) => !selectedIds.has(id))) {
         return { error: 'Incluye todos los archivos en conflicto en la selección, o resuélvelos antes de crear el commit.' };
       }
@@ -951,12 +952,20 @@ app.whenReady().then(async () => {
       if (!confirmed) return { cancelled: true, message: 'Commit cancelado. No se preparó ni confirmó ningún archivo.' };
     }
 
-    return writeWorktrees(worktrees.keys(), (worktree) => commitFiles(
+    return writeWorktrees(worktrees.keys(), (worktree) => {
+      const lineSelections = partials.filter(({ path }) => path === worktree.path);
+      const ids = [...worktrees.get(worktree)];
+      if (lineSelections.length) {
+        return commitLines(worktree, lineSelections, message.trim(),
+          ids.filter((id) => !lineSelections.some((selection) => selection.id === id)));
+      }
+      return commitFiles(
       worktree,
-      [...worktrees.get(worktree)],
+      ids,
       message.trim(),
       confirmedConflictIds.get(worktree) ?? [],
-    ));
+      );
+    });
   });
 
   ipcMain.handle('worktree:push', (event, selections) => {
@@ -1016,7 +1025,7 @@ app.whenReady().then(async () => {
       const confirmed = await showAppDialog({
         title: 'Revertir commit',
         message: '¿Revertir el último commit de esta rama?',
-        detail: `${worktree.branch} · ${commitHash.slice(0, 12)}\n${worktree.path}\n\nLa rama local retrocederá y los cambios del commit quedarán preparados. Si ya publicaste el commit, el remoto lo conservará y la rama local puede quedar atrasada.`,
+        detail: `${worktree.branch} · ${commitHash.slice(0, 12)}\n${worktree.path}\n\nLa rama local retrocederá y los cambios del commit volverán a la lista de cambios pendientes. Si ya publicaste el commit, el remoto lo conservará y la rama local puede quedar atrasada.`,
         action: 'Revertir commit',
         confirm: true,
       });

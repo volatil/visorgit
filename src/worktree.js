@@ -1511,47 +1511,96 @@ function canCommitLines(file) {
     !(isWindows && /[:\\]/.test(file.path));
 }
 
-async function commitLines(worktree, { id, lines, fingerprint }, message) {
+async function commitLines(worktree, selections, message, fullIds = []) {
   const changed = { error: 'El diff, el índice o la rama cambió. Recarga el diff y vuelve a seleccionar las líneas.' };
   const current = await readWorktree(worktree);
   if (current.error) return current;
   if (!current.head || !current.branch || current.head !== worktree.head || current.branch !== worktree.branch) return changed;
-  const file = current.files.find((entry) => entry.id === id);
-  if (!canCommitLines(file) || current.files.some(({ conflict }) => conflict)) return changed;
-  const diff = await readDiff(current, file, 'unstaged');
-  if (!diff.selectable || diff.fingerprint !== fingerprint) return changed;
-
+  const lineSelections = (Array.isArray(selections) ? selections : [selections]).map((selection) => ({
+    ...selection, file: current.files.find(({ id }) => id === selection.id),
+  }));
+  if (lineSelections.some(({ file }) => !canCommitLines(file)) || current.files.some(({ conflict }) => conflict)) return changed;
+  const partialIds = new Set(lineSelections.map(({ id }) => id));
+  if (partialIds.size !== lineSelections.length) return changed;
+  const useAlternateIndex = fullIds.length > 0 || lineSelections.length > 1;
+  const fullFiles = fullIds.map((fullId) => current.files.find(({ id }) => id === fullId));
+  if (!fullFiles.every(canCommitFile)) return changed;
+  const fullPaths = new Set(fullFiles.map(({ path }) => path));
+  for (const { originalPath, indexStatus, worktreeStatus } of fullFiles) {
+    if (originalPath && (indexStatus === 'R' || worktreeStatus === 'R')) fullPaths.add(originalPath);
+  }
+  const selectedIds = new Set([...partialIds, ...fullIds]);
+  if (lineSelections.some(({ file }) => [...fullPaths].some((path) =>
+      file.path === path || file.path.startsWith(path + '/') || path.startsWith(file.path + '/'))) ||
+      current.files.some((entry) => !selectedIds.has(entry.id) &&
+        [...fullPaths].some((path) => entry.path === path || entry.path.startsWith(path + '/')))) return changed;
   let localTemp;
   try {
-    const entry = (await git(current, ['ls-tree', '-z', current.head, '--', file.path])).toString('utf8');
-    if (!/^100(?:644|755) blob /.test(entry)) return changed;
-    const blob = await git(current, ['cat-file', 'blob', `${current.head}:${file.path}`]);
-    const original = blob.toString('utf8');
-    if (!Buffer.from(original).equals(blob) || original.includes('\0')) return { error: 'Este archivo no admite commits por línea.' };
-    const content = selectDiffLines(original, diff.hunks, lines);
-    if (content === original) return { error: 'Las líneas elegidas no producen cambios en el archivo.' };
-
     const temp = current.nativePath
       ? await mkdtemp(join(tmpdir(), 'visorgit-lines-'))
       : (await runInWsl(['mktemp', '-d', '/tmp/visorgit-lines-XXXXXXXX'])).toString().trim();
     localTemp = current.nativePath ? temp : await desktopPath(temp);
     const gitDir = (await git(current, ['rev-parse', '--absolute-git-dir'])).toString('utf8').trimEnd();
-    const alternate = ['-C', temp, `--git-dir=${gitDir}`, `--work-tree=${temp}`, '-c', 'core.filemode=false'];
-    if (file.worktreeStatus !== 'D' || content !== '') {
-      const target = join(localTemp, ...file.path.split('/'));
-      await mkdir(dirname(target), { recursive: true });
-      await writeFile(target, content, { flag: 'wx' });
-      const rawHash = await git(current, [...alternate, 'hash-object', '--no-filters', '--', file.path]);
-      const filteredHash = await git(current, [...alternate, 'hash-object', `--path=${file.path}`, '--', file.path]);
-      if (!rawHash.equals(filteredHash)) return { error: 'Los filtros de Git cambian el contenido de este archivo. Inclúyelo completo.' };
+    const tempTree = `${temp}/tree`;
+    await mkdir(join(localTemp, 'tree'));
+    const alternate = ['-C', tempTree, `--git-dir=${gitDir}`, `--work-tree=${tempTree}`, '-c', 'core.filemode=false'];
+    const partialEntries = [];
+    for (const { file, lines, fingerprint } of lineSelections) {
+      const diff = await readDiff(current, file, 'unstaged');
+      if (!diff.selectable || diff.fingerprint !== fingerprint) return changed;
+      const entry = (await git(current, ['ls-tree', '-z', current.head, '--', file.path])).toString('utf8');
+      if (!/^100(?:644|755) blob /.test(entry)) return changed;
+      const blob = await git(current, ['cat-file', 'blob', `${current.head}:${file.path}`]);
+      const original = blob.toString('utf8');
+      if (!Buffer.from(original).equals(blob) || original.includes('\0')) return { error: 'Este archivo no admite commits por línea.' };
+      const content = selectDiffLines(original, diff.hunks, lines);
+      if (content === original) return { error: 'Las líneas elegidas no producen cambios en el archivo.' };
+
+      let partialHash;
+      if (file.worktreeStatus !== 'D' || content !== '') {
+        const target = join(localTemp, 'tree', ...file.path.split('/'));
+        await mkdir(dirname(target), { recursive: true });
+        await writeFile(target, content, { flag: 'wx' });
+        const rawHash = await git(current, [...alternate, 'hash-object', '--no-filters', '--', file.path]);
+        const filteredHash = await git(current, [...alternate, 'hash-object', `--path=${file.path}`, '--', file.path]);
+        if (!rawHash.equals(filteredHash)) return { error: 'Los filtros de Git cambian el contenido de este archivo. Inclúyelo completo.' };
+        if (useAlternateIndex) {
+          partialHash = (await git(current, [...alternate, 'hash-object', '-w', '--no-filters', '--', file.path])).toString().trim();
+        }
+      }
+      partialEntries.push(partialHash
+        ? ['--add', '--cacheinfo', entry.slice(0, 6), partialHash, file.path]
+        : ['--force-remove', '--', file.path]);
     }
 
     const latest = await readWorktree(worktree);
-    const latestFile = latest.files?.find((candidate) => candidate.id === id);
-    if (latest.head !== current.head || latest.branch !== current.branch || !canCommitLines(latestFile) ||
+    if (latest.head !== current.head || latest.branch !== current.branch) return changed;
+    for (const { id, fingerprint } of lineSelections) {
+      const latestFile = latest.files?.find((candidate) => candidate.id === id);
+      if (!canCommitLines(latestFile) ||
         (await readDiff(latest, latestFile, 'unstaged', true)).fingerprint !== fingerprint) return changed;
-    // Git commits the temporary copy and updates only this path in the real index.
-    await git(current, [...alternate, 'commit', '--only', '-m', message, '--', file.path]);
+    }
+    const partialPaths = lineSelections.map(({ file }) => file.path);
+    if (useAlternateIndex) {
+      for (const operation of ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'REBASE_HEAD']) {
+        const marker = await git(current, ['rev-parse', '--verify', '--quiet', operation], true);
+        if (marker.length) return { error: 'Termina la operación Git en curso antes de crear este commit.' };
+      }
+      // Start from HEAD so unrelated staged changes stay outside this commit.
+      const index = [`GIT_INDEX_FILE=${temp}/mixed-index`];
+      await git(current, ['read-tree', current.head], false, index);
+      if (fullPaths.size) await git(current, ['add', '-A', '--', ...fullPaths], false, index);
+      for (const entry of partialEntries) await git(current, ['update-index', ...entry], false, index);
+      await git(current, ['commit', '-m', message], false, index);
+      try {
+        await git(current, ['reset', '-q', 'HEAD', '--', ...partialPaths, ...fullPaths]);
+      } catch {
+        return { error: 'El commit se creó, pero no se pudo actualizar el índice. Revisa los cambios preparados.' };
+      }
+    } else {
+      // Git commits the temporary copy and updates only this path in the real index.
+      await git(current, [...alternate, 'commit', '--only', '-m', message, '--', ...partialPaths]);
+    }
     return { branch: current.branch };
   } catch {
     return { error: 'No se pudo confirmar el commit por líneas. Revisa el estado de Git antes de reintentar.' };
@@ -1713,12 +1762,33 @@ async function revertLatestCommit(worktree, selection, pendingOnly) {
       .find((line) => line.startsWith('parent '))?.slice('parent '.length);
     const message = commit.slice(separator + 2).replace(/\r?\n$/, '');
     const ref = `refs/heads/${current.branch}`;
-    // Moving only the branch ref is equivalent to reset --soft: the index and working tree stay untouched.
+    const pathsChangedBy = async (args) => (await git(current, args)).toString('latin1')
+      .split('\0').filter(Boolean).map((name) => decodeGitPath(Buffer.from(name, 'latin1')));
+    const committedPaths = await pathsChangedBy([
+      'diff-tree', '--root', '-r', '--no-commit-id', '--no-renames', '--name-only', '-z',
+      ...(parent ? [parent, current.head] : [current.head]), '--',
+    ]);
+    const stagedPaths = await pathsChangedBy([
+      'diff', '--cached', '--no-renames', '--name-only', '-z', current.head, '--',
+    ]);
+    if ([...committedPaths, ...stagedPaths].some(({ unsupportedPath }) => unsupportedPath)) {
+      return { error: 'El commit o el índice contiene rutas que no se pueden representar en UTF-8.' };
+    }
+    const pathsToUnstage = committedPaths.map(({ path }) => path).filter((path) =>
+      !stagedPaths.some(({ path: staged }) =>
+        path === staged || path.startsWith(staged + '/') || staged.startsWith(path + '/')));
     // Supplying the old HEAD makes the update atomic if another Git process changes the branch meanwhile.
     if (parent) {
       await git(current, ['update-ref', '-m', 'reset: undo commit', ref, parent, current.head]);
     } else {
       await git(current, ['update-ref', '-m', 'reset: undo commit', '-d', ref, current.head]);
+    }
+    if (pathsToUnstage.length) {
+      try {
+        await git(current, ['reset', '-q', ...(parent ? [parent] : []), '--', ...pathsToUnstage]);
+      } catch {
+        return { error: 'El commit se deshizo, pero Git no pudo quitar sus cambios del índice. Revisa la lista de cambios.' };
+      }
     }
     return { branch: current.branch, message };
   } catch (error) {
