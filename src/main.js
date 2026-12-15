@@ -1,4 +1,26 @@
 const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net, protocol, screen, shell } = require('electron');
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+  return;
+}
+
+let readyWindow;
+let activationPending = false;
+
+function activateMainWindow() {
+  if (!readyWindow || readyWindow.isDestroyed()) {
+    activationPending = true;
+    return;
+  }
+  activationPending = false;
+  if (readyWindow.isMinimized()) readyWindow.restore();
+  if (!readyWindow.isVisible()) readyWindow.show();
+  readyWindow.focus();
+}
+
+app.on('second-instance', activateMainWindow);
+
 const { mkdirSync, writeFileSync } = require('node:fs');
 const { lstat, readFile, realpath, stat } = require('node:fs/promises');
 const { dirname, join, posix, resolve } = require('node:path');
@@ -93,6 +115,8 @@ app.whenReady().then(async () => {
     window.webContents.setZoomLevel(zoomLevel);
     if (maximized) window.maximize();
     window.show();
+    readyWindow = window;
+    if (activationPending) activateMainWindow();
   });
   window.on('close', () => {
     const bounds = window.getNormalBounds();
