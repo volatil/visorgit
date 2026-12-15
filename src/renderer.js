@@ -387,6 +387,7 @@ function renderSavedRepoOptions() {
     }
   }
   savedRepoEmpty.hidden = savedRepoOptions.childElementCount > 0;
+  if (query) savedRepoOptions.firstElementChild?.classList.add('saved-repo-first-match');
 }
 
 function repositoryVisibilityIcon(restricted) {
@@ -671,7 +672,13 @@ branchPicker.addEventListener('keydown', (event) => {
 });
 savedRepoSearch.addEventListener('input', renderSavedRepoOptions);
 savedRepoSearch.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') {
+  if (event.isComposing) return;
+  if (event.key === 'Enter') {
+    const match = savedRepoOptions.querySelector('.saved-repo-first-match');
+    if (!match) return;
+    event.preventDefault();
+    match.click();
+  } else if (event.key === 'Escape') {
     event.preventDefault();
     closeSavedRepoPicker(true);
   } else if (event.key === 'ArrowDown') {

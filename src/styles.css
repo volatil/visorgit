@@ -283,6 +283,11 @@ form { max-width: 800px; }
 .saved-repo-status-dirty { width: 9px; height: 9px; margin-inline: 3px; border-radius: 50%; background: #3187ed; }
 .saved-repo-option:hover, .saved-repo-option[aria-selected='true'] { background: #28394f; }
 .saved-repo-option:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.saved-repo-popup:has(#saved-repo-search:focus) .saved-repo-first-match {
+  background: #28394f;
+  outline: 1px solid var(--focus);
+  outline-offset: -1px;
+}
 .saved-repo-empty { margin: 0; padding: 10px 12px 14px; color: var(--muted); font-size: 12px; }
 
 @container changes-panel (max-width: 350px) {
