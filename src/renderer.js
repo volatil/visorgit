@@ -228,6 +228,7 @@ let writing = false;
 let checkingRemote = false;
 let manualFetch = false;
 let checkedFiles = new Set();
+let checkedFileVersions = new Map();
 const projectChecks = new Map();
 let rangeSelection = new Set();
 let rangeAnchor;
@@ -820,6 +821,7 @@ function resetWorktreeView() {
   pendingCommits.replaceChildren();
   pendingCommits.hidden = true;
   checkedFiles = new Set();
+  checkedFileVersions = new Map();
   resetDiff();
   clearSavedDiffLines();
   for (const button of [fetchButton, commitButton, pushButton]) resetButtonFeedback(button);
@@ -833,7 +835,7 @@ function prepareWorktreeOpen(messageText) {
     const key = activeView.type === 'group'
       ? `group:${activeView.groupName}`
       : `worktree:${activeView.members[0].path}`;
-    projectChecks.set(key, { checkedFiles, savedDiffLines });
+    projectChecks.set(key, { checkedFiles, checkedFileVersions, savedDiffLines });
   }
   opening = true;
   resetWorktreeView();
@@ -844,7 +846,7 @@ function prepareWorktreeOpen(messageText) {
 function restoreProjectChecks(key) {
   const saved = projectChecks.get(key);
   if (!saved) return;
-  ({ checkedFiles, savedDiffLines } = saved);
+  ({ checkedFiles, checkedFileVersions, savedDiffLines } = saved);
   projectChecks.delete(key);
 }
 
@@ -1082,6 +1084,39 @@ function incomingDescription(behind) {
   return behind === 1 ? '1 commit remoto pendiente' : `${behind} commits remotos pendientes`;
 }
 
+async function checkedFileVersion(path, file) {
+  const results = await Promise.all(file.views.map((view) => requestDiff(path, file, view, true)));
+  if (results.some(({ fingerprint }) => !fingerprint)) return undefined;
+  return JSON.stringify([file.views, results.map(({ fingerprint }) => fingerprint)]);
+}
+
+async function uncheckChangedFiles() {
+  const versions = checkedFileVersions;
+  let changed = false;
+  const checks = [];
+  for (const member of activeView?.members ?? []) {
+    for (const file of member.files ?? []) {
+      const key = fileSelectionKey(member.path, file.id);
+      const baseline = versions.get(key);
+      if (!baseline) continue;
+      checks.push((async () => {
+        const [before, after] = await Promise.all([baseline, checkedFileVersion(member.path, file)]);
+        if (!before || !after || before === after ||
+            versions !== checkedFileVersions || versions.get(key) !== baseline) return;
+        const checkbox = [...files.querySelectorAll('.commit-file:checked')].find(({ dataset }) =>
+          dataset.path === member.path && dataset.id === file.id && !('lineSelection' in dataset));
+        if (checkbox) {
+          checkbox.checked = false;
+          changed = true;
+        }
+      })());
+    }
+  }
+  await Promise.all(checks);
+  if (changed) updateGitButtons();
+  return changed;
+}
+
 function updateGitButtons() {
   const checkboxes = [...files.querySelectorAll('.commit-file')];
   const busy = writing || opening || manualFetch;
@@ -1105,6 +1140,19 @@ function updateGitButtons() {
   }
   checkedFiles = new Set(checkboxes.filter((checkbox) => checkbox.checked && !('lineSelection' in checkbox.dataset))
     .map(({ dataset }) => fileSelectionKey(dataset.path, dataset.id)));
+  for (const key of checkedFileVersions.keys()) {
+    if (!checkedFiles.has(key)) checkedFileVersions.delete(key);
+  }
+  if (checkedFiles.size > checkedFileVersions.size) {
+    for (const member of activeView?.members ?? []) {
+      for (const file of member.files ?? []) {
+        const key = fileSelectionKey(member.path, file.id);
+        if (checkedFiles.has(key) && !checkedFileVersions.has(key)) {
+          checkedFileVersions.set(key, checkedFileVersion(member.path, file));
+        }
+      }
+    }
+  }
   updateDiffLineSelection();
   const selected = partial ? 1 : checkedFiles.size;
   const members = activeView?.members ?? [];
@@ -1377,6 +1425,9 @@ commitForm.addEventListener('submit', (event) => {
     failure: 'No se pudo confirmar el resultado del commit. Revisa el estado de Git.',
     success: ({ branch }) => `Commit creado en ${branch}.`,
     run: async () => {
+      if (!partial && await uncheckChangedFiles()) {
+        return { error: 'Se desmarcaron archivos que cambiaron. Revisa la selección antes de hacer commit.' };
+      }
       const result = await window.visorgit.commitFiles(selections, message);
       if (partial && result.results?.some((entry) => entry.path === partial.path && !entry.error)) {
         clearSavedDiffLines();
@@ -2453,6 +2504,7 @@ async function openSavedGroup(groupName) {
       worktreeSession = Symbol();
       restoreProjectChecks(`group:${result.groupName}`);
       renderWorktreeGroup(result.groupName, result.members);
+      await uncheckChangedFiles();
       await checkSavedDiffLines();
       if (result.members.some(({ error }) => !error)) {
         localStorage.setItem(lastRepositoryKey, `group:${result.groupName}`);
@@ -2478,6 +2530,7 @@ async function openSelectedWorktree(path) {
       worktreeSession = Symbol();
       restoreProjectChecks(`worktree:${result.path}`);
       renderWorktree(result);
+      await uncheckChangedFiles();
       await checkSavedDiffLines();
       localStorage.setItem(lastRepositoryKey, result.path);
       if (result.saveError) showWorktreeError(result.saveError);
@@ -2505,6 +2558,7 @@ function refreshWorktree() {
         if (activeView?.type === 'group') renderWorktreeGroup(result.groupName, result.members);
         else renderWorktree(result);
         void checkVisibleDiff();
+        await uncheckChangedFiles();
         await checkSavedDiffLines();
       }
     } catch {
