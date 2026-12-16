@@ -869,27 +869,46 @@ savedRepositories.addEventListener('change', () => {
   void openSelectedWorktree(selection.path);
 });
 
-addSavedButton.addEventListener('click', async () => {
+const addRepositoryDialog = document.querySelector('#add-repository-dialog');
+const addRepositoryPath = document.querySelector('#add-repository-path');
+const addRepositoryError = document.querySelector('#add-repository-error');
+const browseRepository = document.querySelector('#browse-repository');
+
+addSavedButton.addEventListener('click', () => {
   if (opening || writing) return;
   closeSavedRepoPicker(true);
-  opening = true;
-  updateSavedWorktreeButtons();
-  updateGitButtons();
-  let path;
+  addRepositoryPath.value = '';
+  addRepositoryError.hidden = true;
+  addRepositoryDialog.showModal();
+});
+
+browseRepository.addEventListener('click', async () => {
+  browseRepository.disabled = true;
+  addRepositoryError.hidden = true;
   try {
     const result = await window.visorgit.chooseWorktreeFolder();
-    if (result.error) showWorktreeError(result.error);
-    path = result.path;
+    if (result.error) throw new Error(result.error);
+    if (result.path && addRepositoryDialog.open) {
+      addRepositoryPath.value = result.path;
+      addRepositoryPath.focus();
+    }
   } catch {
-    showWorktreeError('No se pudo abrir el selector de carpetas.');
+    addRepositoryError.textContent = 'No se pudo abrir el selector de carpetas. Puedes pegar la ruta directamente.';
+    addRepositoryError.hidden = false;
   } finally {
-    finishWorktreeOpen();
+    browseRepository.disabled = false;
   }
-  if (path) {
-    savedRepositories.value = '';
-    syncSavedRepoPicker();
-    await openSelectedWorktree(path);
-  }
+});
+
+addRepositoryDialog.querySelector('form').addEventListener('submit', (event) => {
+  if (event.submitter?.value === 'cancel') return;
+  event.preventDefault();
+  const path = addRepositoryPath.value.trim();
+  if (!path || opening || writing) return;
+  addRepositoryDialog.close();
+  savedRepositories.value = '';
+  syncSavedRepoPicker();
+  void openSelectedWorktree(path);
 });
 
 removeSavedButton.addEventListener('click', async () => {

@@ -16,6 +16,19 @@
   <script src="clone-dialog.js" defer></script>
 </head>
 <body>
+  <dialog id="add-repository-dialog" class="rename-dialog" aria-labelledby="add-repository-title">
+    <form method="dialog">
+      <h2 id="add-repository-title">Agregar repositorio existente</h2>
+      <label for="add-repository-path">Ruta del repositorio</label>
+      <input id="add-repository-path" type="text" required autofocus autocomplete="off" spellcheck="false">
+      <p id="add-repository-error" class="message error" role="status" hidden></p>
+      <div class="rename-actions">
+        <button id="browse-repository" class="secondary-button" type="button">Buscar carpeta…</button>
+        <button class="secondary-button" type="submit" value="cancel" formnovalidate>Cancelar</button>
+        <button type="submit" value="add">Agregar</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="clone-dialog" class="rename-dialog" aria-labelledby="clone-title">
     <form id="clone-form">
       <h2 id="clone-title">Clonar repositorio</h2>
