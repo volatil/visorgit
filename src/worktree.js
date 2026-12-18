@@ -1230,7 +1230,7 @@ async function readImageDiff(repo, file, view, fingerprintOnly) {
   }
 }
 
-async function readDiff(repo, file, view, fingerprintOnly) {
+async function readDiff(repo, file, view, fingerprintOnly, contextFor) {
   if (!file?.views.includes(view)) return { error: 'El estado seleccionado ya no está disponible.' };
   if (file.unsupportedPath) return { error: 'La ruta del archivo no se puede representar en UTF-8.' };
   if (view === 'untracked' && file.path.endsWith('/')) {
@@ -1255,7 +1255,13 @@ async function readDiff(repo, file, view, fingerprintOnly) {
 
   try {
     const diff = await git(repo, args, untracked);
-    const { hunks, binary, fingerprint } = parseDiff(diff, fingerprintOnly, file.path);
+    const { hunks, binary, fingerprint } = parseDiff(diff, fingerprintOnly || Boolean(contextFor), file.path);
+    if (contextFor) {
+      if (fingerprint !== contextFor) return { error: 'El diff cambió. Vuelve a abrir el archivo.' };
+      const expanded = await git(repo, ['-c', 'diff.interHunkContext=2147483647', ...args], untracked);
+      if (!(await git(repo, args, untracked)).equals(diff)) return { error: 'El diff cambió. Vuelve a abrir el archivo.' };
+      return { hunks: parseDiff(expanded, false, file.path).hunks };
+    }
     if (fingerprintOnly) return { fingerprint };
     if (hunks.length) return { hunks, fingerprint, selectable: view === 'unstaged' && canCommitLines(file) &&
       Buffer.from(diff.toString('utf8')).equals(diff) };

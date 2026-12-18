@@ -822,14 +822,15 @@ app.whenReady().then(async () => {
     }
   });
 
-  ipcMain.handle('worktree:diff', (event, path, fileId, view, fingerprintOnly) => {
+  ipcMain.handle('worktree:diff', (event, path, fileId, view, fingerprintOnly, contextFor) => {
     if (!isAppWindow(event) || typeof path !== 'string' || typeof fileId !== 'string') {
       return { error: 'No se pudo abrir el diff desde esta ventana.' };
     }
     const worktree = activeWorktrees.get(path);
     if (!worktree) return { error: 'El worktree seleccionado ya no está disponible.' };
     const file = worktree.files.find(({ id }) => id === fileId);
-    return readDiff(worktree, file, view, fingerprintOnly === true);
+    return readDiff(worktree, file, view, fingerprintOnly === true,
+      typeof contextFor === 'string' && /^[a-f0-9]{64}$/.test(contextFor) ? contextFor : undefined);
   });
 
   ipcMain.handle('history:list', (event, path, offset) => {

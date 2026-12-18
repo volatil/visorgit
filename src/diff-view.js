@@ -301,6 +301,7 @@ function renderDiff(result) {
 }
 
 const diffTables = new Map();
+const expandedDiffGaps = new WeakMap();
 let diffLayout = localStorage.getItem('visorgit-diff-layout') === 'split' ? 'split' : 'inline';
 
 for (const table of document.querySelectorAll('.diff-content')) {
@@ -374,13 +375,19 @@ function showDiffRows(body, hunks, selectable = false) {
     }
     rows.append(row);
   }
-  for (const hunk of hunks) {
+  for (const [index, hunk] of hunks.entries()) {
+    const selection = body === diffLines ? diffSelection : undefined;
+    if (index && selection?.fingerprint) {
+      appendDiffGap(rows, hunks[index - 1], hunk, split, selection, () => {
+        if (state.hunks === hunks) showDiffRows(body, hunks, selectable);
+      }, appendPair);
+    }
     const header = document.createElement('tr');
     header.className = 'diff-hunk';
     const cell = header.insertCell();
     cell.colSpan = split ? 4 : 2;
     cell.textContent = hunk.header;
-    rows.append(header);
+    if (!expandedDiffGaps.has(hunk)) rows.append(header);
     if (split) {
       let before = [];
       let after = [];
@@ -412,9 +419,75 @@ function showDiffRows(body, hunks, selectable = false) {
   if (body === diffLines) updateGitButtons();
 }
 
-async function requestDiff(worktreePath, file, view, fingerprintOnly = false) {
+function appendDiffGap(rows, previous, next, split, selection, redraw, appendPair) {
+  const range = / \+(\d+)(?:,(\d+))? @@/;
+  const from = range.exec(previous.header);
+  const to = range.exec(next.header);
+  if (!from || !to) return;
+  const start = Number(from[1]) + (Number(from[2] ?? 1) || 1);
+  const end = Number(to[1]) + (to[2] === '0' ? 1 : 0);
+  if (end <= start) return;
+
+  const expanded = expandedDiffGaps.get(next);
+  if (expanded) {
+    for (const line of expanded) {
+      if (split) appendPair(line, line);
+      else {
+        const row = document.createElement('tr');
+        renderLineNumber(row, line, line.after, false, false);
+        renderLineSource(row, line);
+        rows.append(row);
+      }
+    }
+    return;
+  }
+
+  const row = document.createElement('tr');
+  row.className = 'diff-hunk';
+  const cell = row.insertCell();
+  cell.colSpan = split ? 4 : 2;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'secondary-button diff-gap-toggle';
+  const label = `Mostrar líneas sin cambios (${end - start})`;
+  button.setAttribute('aria-label', label);
+  button.title = label;
+  const svgNamespace = 'http://www.w3.org/2000/svg';
+  const icon = document.createElementNS(svgNamespace, 'svg');
+  icon.setAttribute('viewBox', '0 0 24 24');
+  icon.setAttribute('width', '16');
+  icon.setAttribute('height', '16');
+  icon.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(svgNamespace, 'path');
+  path.setAttribute('fill', 'currentColor');
+  path.setAttribute('d', 'M4 22v-2h16v2zm8-3l-4-4l1.4-1.4l1.6 1.55v-6.3L9.4 10.4L8 9l4-4l4 4l-1.4 1.4L13 8.85v6.3l1.6-1.55L16 15zM4 4V2h16v2z');
+  icon.append(path);
+  button.append(icon);
+  const status = document.createElement('span');
+  status.setAttribute('role', 'status');
+  cell.append(button, status);
+  rows.append(row);
+  const { fingerprint } = selection;
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    status.textContent = ' Cargando…';
+    const result = await requestDiff(selection.worktreePath, selection.file, selection.view, false, fingerprint);
+    if (selection !== diffSelection || fingerprint !== selection.fingerprint) return;
+    const context = result.hunks?.flatMap(({ lines }) => lines).filter((line) =>
+      line.kind === 'context' && line.after >= start && line.after < end);
+    if (context?.length !== end - start) {
+      status.textContent = ' ' + (result.error ?? 'No se pudieron mostrar las líneas omitidas.');
+      button.disabled = false;
+      return;
+    }
+    expandedDiffGaps.set(next, context);
+    redraw();
+  });
+}
+
+async function requestDiff(worktreePath, file, view, fingerprintOnly = false, contextFor) {
   try {
-    return await window.visorgit.readDiff(worktreePath, file.id, view, fingerprintOnly);
+    return await window.visorgit.readDiff(worktreePath, file.id, view, fingerprintOnly, contextFor);
   } catch {
     return { error: 'No se pudo leer el diff de este archivo.' };
   }
