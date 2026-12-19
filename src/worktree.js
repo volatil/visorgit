@@ -956,11 +956,28 @@ async function mergeWorktreeBranch(repo, selection) {
   try {
     const message = `Integrar ${branch.name} en ${current.branch}`;
     await git(current, ['merge', '--ff', '--no-edit', '-m', message, branch.hash]);
-    return { changed: true };
   } catch {
     const worktree = await readWorktree(current);
     if (worktree.mergeHead) return { changed: true, worktree };
     return { changed: true, error: 'Git no pudo integrar la rama. Revisa el estado del repositorio.' };
+  }
+
+  try {
+    const merged = await readWorktree(current);
+    if (merged.error || merged.branch !== current.branch || merged.mergeHead) {
+      return { changed: true, error: 'El merge se ejecutó. Revisa la rama antes de publicar el resultado.' };
+    }
+    if (merged.head === current.head) return { changed: true, worktree: merged };
+    if (!merged.push || merged.push.key !== current.push?.key) {
+      return { changed: true, worktree: merged, error: 'El merge quedó en local. No hay un destino de push confirmado.' };
+    }
+    if (merged.push.publish || merged.push.ahead > 0) {
+      const pushed = await pushBranch(merged);
+      if (pushed.error) return { changed: true, error: `El merge quedó en local. ${pushed.error}` };
+    }
+    return { changed: true };
+  } catch {
+    return { changed: true, error: 'El merge se completó, pero no se pudo confirmar el push. Revisa el estado del remoto.' };
   }
 }
 
