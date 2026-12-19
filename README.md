@@ -1,6 +1,3 @@
-3
-4
-
 # visorgit
 
 Visor Git para Windows y Linux. Abre árboles de trabajo locales y muestra su rama y los archivos con cambios preparados, pendientes o sin seguimiento. En Windows también puede abrir repositorios de Ubuntu WSL.
