@@ -245,7 +245,7 @@ app.whenReady().then(async () => {
         return {
           path,
           dirty: result.files.length > 0,
-          outgoing: result.push?.publish === true || result.push?.ahead > 0,
+          outgoing: Boolean(result.push?.pendingCommit) || result.push?.ahead > 0,
           incoming: result.push?.behind > 0,
         };
       }));

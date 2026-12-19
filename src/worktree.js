@@ -379,7 +379,10 @@ async function readPushState(repo, { branch, head }) {
   let pendingCommit = null;
   if (publish || ahead > 0) {
     try {
-      const commit = await git(repo, ['cat-file', 'commit', head]);
+      const publishedElsewhere = publish && (await git(repo, [
+        'for-each-ref', '--count=1', '--format=%(refname)', `--contains=${head}`, 'refs/remotes/',
+      ])).length > 0;
+      const commit = publishedElsewhere ? Buffer.alloc(0) : await git(repo, ['cat-file', 'commit', head]);
       const separator = commit.indexOf(Buffer.from('\n\n'));
       if (separator >= 0) {
         const headers = commit.subarray(0, separator).toString('ascii').split('\n');
