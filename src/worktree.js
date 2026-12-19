@@ -954,7 +954,8 @@ async function mergeWorktreeBranch(repo, selection) {
     if (exists) return { error: 'Termina la operación Git en curso antes de iniciar el merge.' };
   }
   try {
-    await git(current, ['merge', '--ff', '--no-edit', branch.hash]);
+    const message = `Integrar ${branch.name} en ${current.branch}`;
+    await git(current, ['merge', '--ff', '--no-edit', '-m', message, branch.hash]);
     return { changed: true };
   } catch {
     const worktree = await readWorktree(current);
