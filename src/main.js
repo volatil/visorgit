@@ -28,7 +28,7 @@ const { pathToFileURL } = require('node:url');
 const { parseEnv } = require('node:util');
 const { createAvatarLoader } = require('./github-avatar');
 const { createCloneService } = require('./clone-repositories');
-const { readGithubRepo, trashWslWorktree, mergeWorktreeBranch, resolveWorktreeMerge } = require('./worktree');
+const { readGithubRepo, trashWslWorktree, mergeWorktreeBranch, resolveWorktreeMerge, prepareBranchDeletion } = require('./worktree');
 const { openWorktree, readBranches, renameWorktreeBranch, deleteWorktreeBranch, switchWorktreeBranch, createWorktreeBranch, readBranchChangeStashFiles, readBranchChangeStashDiff, restoreBranchChangeStash, discardBranchChangeStash, readDiff, readHistory, readCommitHistory, readHistoryCommitInfo, readGithubHttpsCredential, canDiscard, discardChanges, commitFiles, commitLines, fetchBranch, fetchAndPullWorktree, pushBranch, revertPendingCommit, revertHistoryCommit, absoluteFilePath, openInCode, desktopPath } = require('./worktree');
 const {
   addSavedWorktree,
@@ -635,14 +635,18 @@ app.whenReady().then(async () => {
     if (writing || discarding || fetching || session !== latestOpen || activeSelection !== active) return;
     writing = true;
     try {
-      const isRemote = selection.kind === 'remote';
+      const prepared = await prepareBranchDeletion(worktree, selection);
+      if (session !== latestOpen || activeSelection !== active) return;
+      if (prepared.error) return await showFileError(prepared.error);
+      const { targets } = prepared;
+      const { local, remote } = targets;
       const confirmed = await showAppDialog({
         title: 'Eliminar rama',
-        message: isRemote
-          ? `¿Eliminar ${selection.name} del servidor?`
-          : `¿Eliminar la rama local ${selection.name}?`,
-        detail: isRemote
-          ? 'Esta acción elimina la rama compartida en el remoto y puede afectar a otras personas. No se modificará una rama local relacionada.'
+        message: local && remote
+          ? `¿Eliminar la rama local «${local}» y la rama remota «${remote}»?`
+          : local ? `¿Eliminar la rama local «${local}»?` : `¿Eliminar «${remote}» del servidor?`,
+        detail: remote
+          ? 'La rama remota se eliminará del servidor y puede afectar a otras personas.'
           : 'Git solo permitirá eliminarla si ya está integrada. La rama no se forzará ni se borrarán sus commits.',
         action: 'Eliminar rama',
         confirm: true,
@@ -650,7 +654,7 @@ app.whenReady().then(async () => {
       if (!confirmed || session !== latestOpen || activeSelection !== active) return;
       const current = activeWorktrees.get(selection.path);
       if (!current) return;
-      const result = await deleteWorktreeBranch(current, selection);
+      const result = await deleteWorktreeBranch(current, selection, targets);
       const applied = await applyBranchOperation(selection.path, active, result);
       if (session !== latestOpen || window.isDestroyed()) return;
       if (applied.changed || applied.worktree) {

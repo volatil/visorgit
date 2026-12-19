@@ -6,7 +6,12 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { promisify } = require('node:util');
 const { test } = require('node:test');
-const { openWorktree, readBranches, renameWorktreeBranch, deleteWorktreeBranch } = require('../src/worktree');
+const { openWorktree, readBranches, renameWorktreeBranch, prepareBranchDeletion, deleteWorktreeBranch: executeBranchDeletion } = require('../src/worktree');
+
+async function deleteWorktreeBranch(worktree, selection) {
+  const prepared = await prepareBranchDeletion(worktree, selection);
+  return prepared.error ? prepared : executeBranchDeletion(worktree, selection, prepared.targets);
+}
 
 const exec = promisify(execFile);
 
@@ -113,7 +118,7 @@ test('no fuerza la eliminación local de una rama con commits no integrados', as
   assert.equal(await git(repo.local, ['show-ref', '--verify', '--quiet', 'refs/heads/experimento']).then(() => true, () => false), true);
 });
 
-test('elimina solo la rama local cuando existe una rama remota del mismo nombre', async (t) => {
+test('elimina la rama local y la remota del mismo nombre', async (t) => {
   const repo = await fixture(t);
   if (!repo) return;
   await git(repo.local, ['branch', 'feature/local']);
@@ -125,7 +130,7 @@ test('elimina solo la rama local cuando existe una rama remota del mismo nombre'
   const localRefs = await git(repo.local, ['for-each-ref', '--format=%(refname)', 'refs/heads']);
   const remoteRefs = await git(repo.remote, ['for-each-ref', '--format=%(refname)', 'refs/heads']);
   assert.doesNotMatch(localRefs, /refs\/heads\/feature\/local$/m);
-  assert.match(remoteRefs, /refs\/heads\/feature\/local$/m);
+  assert.doesNotMatch(remoteRefs, /refs\/heads\/feature\/local$/m);
 });
 
 test('renombra una rama remota de forma atómica y actualiza las referencias locales', async (t) => {
@@ -161,7 +166,7 @@ test('elimina una rama remota del servidor y de la referencia local', async (t) 
   assert.doesNotMatch(remoteRefs, /refs\/heads\/feature\/eliminar$/m);
   const localRefs = await git(repo.local, ['for-each-ref', '--format=%(refname)', 'refs/remotes/origin/feature']);
   assert.doesNotMatch(localRefs, /refs\/remotes\/origin\/feature\/eliminar/);
-  assert.equal(await git(repo.local, ['show-ref', '--verify', '--quiet', 'refs/heads/local-eliminar']).then(() => true, () => false), true);
+  assert.equal(await git(repo.local, ['show-ref', '--verify', '--quiet', 'refs/heads/local-eliminar']).then(() => true, () => false), false);
 });
 
 test('bloquea renombrar o eliminar la rama predeterminada remota', async (t) => {

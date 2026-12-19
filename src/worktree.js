@@ -1117,38 +1117,66 @@ async function renameWorktreeBranch(repo, selection) {
   return { worktree: updated, branch: updated.branch };
 }
 
-async function deleteWorktreeBranch(repo, selection) {
+async function prepareBranchDeletion(repo, selection) {
   const validated = await validateBranchMutation(repo, selection);
   if (validated.error) return validated;
-  const { current, branch } = validated;
+  const { current, branch, branches } = validated;
+  const locals = branches.filter(({ kind }) => kind === 'local');
+  const remotes = branches.filter(({ kind }) => kind === 'remote');
+  const tracking = (await git(current, [
+    'for-each-ref', '--format=%(refname)%00%(upstream)', 'refs/heads',
+  ])).toString().trimEnd().split(/\r?\n/).map((line) => line.split('\0'));
+  const upstreams = new Map(tracking.map(([ref, upstream]) => [ref.slice('refs/heads/'.length), upstream]));
+  const matchingLocals = branch.kind === 'remote' ? locals.filter(({ name }) =>
+    upstreams.get(name) === `refs/remotes/${branch.name}` ||
+    (branch.remote === 'origin' && name === branch.branchName && !upstreams.get(name))) : [];
+  if (matchingLocals.length > 1) return { error: 'Varias ramas locales están asociadas a este remoto. Elige la rama local que quieres eliminar.' };
+  const local = branch.kind === 'local' ? branch : matchingLocals[0];
+  const upstream = local && upstreams.get(local.name);
+  const remote = branch.kind === 'remote' ? branch : remotes.find(({ name }) =>
+    upstream ? upstream === `refs/remotes/${name}` : name === `origin/${branch.name}`);
+  if (remote?.remoteDefault || local?.current) {
+    return { error: 'No puedes eliminar la rama actual ni la rama predeterminada del remoto.' };
+  }
+  const targets = { local: local?.name ?? null, localHash: local?.hash ?? null,
+    remote: remote?.name ?? null, remoteHash: remote?.hash ?? null };
+  return { current, local, remote, targets };
+}
 
-  if (branch.kind === 'local') {
-    try {
-      await git(current, ['branch', '--delete', '--', branch.name]);
-    } catch {
-      return { error: 'No se pudo eliminar la rama local. Debe estar integrada y no estar activa en ningún worktree.' };
+async function deleteWorktreeBranch(repo, selection, confirmedTargets) {
+  const prepared = await prepareBranchDeletion(repo, selection);
+  if (prepared.error) return prepared;
+  const { current, local, remote: remoteBranch, targets } = prepared;
+  if (JSON.stringify(targets) !== JSON.stringify(confirmedTargets)) {
+    return { error: 'Las ramas que se iban a eliminar cambiaron. Vuelve a revisar la confirmación.' };
+  }
+  if (local && remoteBranch) {
+    const worktrees = await git(current, ['worktree', 'list', '--porcelain', '-z']);
+    if (worktrees.toString().split('\0').includes(`branch refs/heads/${local.name}`)) {
+      return { error: 'La rama local está activa en un worktree.' };
     }
-  } else {
-    const { remote, branchName } = branch;
-    if (!remote || !branchName || branch.remoteDefault) {
-      return { error: branch.remoteDefault
-        ? 'No se puede eliminar la rama predeterminada remota desde VisorGit.'
-        : 'No se pudo identificar el remoto de esta rama.' };
+    const remaining = await git(current, ['rev-list', '--count', `${current.head}..${local.hash}`]);
+    if (remaining.toString().trim() !== '0') {
+      return { error: 'Integra la rama local en la rama actual antes de eliminarla junto con la remota.' };
     }
+  }
+  if (remoteBranch) {
+    const { remote, branchName, hash } = remoteBranch;
+    if (!remote || !branchName) return { error: 'No se pudo identificar el remoto de esta rama.' };
     try {
       if (await remoteDefaultBranch(current, remote) === branchName) {
         return { error: 'No se puede eliminar la rama predeterminada remota desde VisorGit.' };
       }
       const remoteHead = await remoteBranchHead(current, remote, branchName);
-      if (remoteHead !== selection.expectedHash) {
+      if (remoteHead !== hash) {
         return { error: 'La rama remota cambió o ya no existe. Actualiza las ramas e inténtalo de nuevo.' };
       }
       await git(current, [
-        'push', `--force-with-lease=refs/heads/${branchName}:${selection.expectedHash}`,
+        'push', `--force-with-lease=refs/heads/${branchName}:${hash}`,
         '--', remote, `:refs/heads/${branchName}`,
       ], false, [], false);
       try {
-        await updateRemoteTrackingRef(current, remote, branchName, undefined, selection.expectedHash);
+        await updateRemoteTrackingRef(current, remote, branchName, undefined, hash);
       } catch {
         return { error: 'La rama se eliminó en el servidor, pero no se pudo actualizar la referencia local. Actualiza las ramas.', changed: true };
       }
@@ -1159,6 +1187,17 @@ async function deleteWorktreeBranch(repo, selection) {
     }
   }
 
+  if (local) {
+    try {
+      const hash = await remoteTrackingHash(current, `refs/heads/${local.name}`);
+      if (hash !== local.hash) throw new Error('La rama local cambió.');
+      await git(current, ['branch', '--delete', '--', local.name]);
+    } catch {
+      return remoteBranch
+        ? { error: 'La rama remota se eliminó, pero Git conservó la local. Revisa si cambió o está en uso.', changed: true }
+        : { error: 'No se pudo eliminar la rama local. Debe estar integrada y no estar activa en ningún worktree.' };
+    }
+  }
   const updated = await openWorktree(current.path);
   if (updated.error) return { error: 'La rama se eliminó, pero no se pudo actualizar la vista.', changed: true };
   return { worktree: updated, branch: updated.branch };
@@ -1918,6 +1957,7 @@ async function revertLatestCommit(worktree, selection, pendingOnly) {
 }
 
 module.exports = {
+  prepareBranchDeletion,
   mergeWorktreeBranch,
   resolveWorktreeMerge,
   trashWslWorktree,
