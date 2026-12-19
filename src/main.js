@@ -537,6 +537,9 @@ app.whenReady().then(async () => {
     const active = activeSelection;
     const session = latestOpen;
     const mutation = !writing && !discarding && !fetching;
+    const worktreeLabel = worktree.name || posix.basename(worktree.path) || worktree.path;
+    const duplicateLabel = active?.worktrees.some(({ path, name }) =>
+      path !== worktree.path && (name || posix.basename(path) || path) === worktreeLabel);
     const operation = {
       path: worktree.path,
       name: branch.name,
@@ -574,6 +577,9 @@ app.whenReady().then(async () => {
         click: () => { void runMergeAction(worktree, active, session, {
           title: 'Merge con la rama actual',
           message: `¿Integrar ${branch.name} en ${worktree.branch}?`,
+          detail: active?.type === 'group'
+            ? (duplicateLabel ? `${worktreeLabel} · ${worktree.path}` : worktreeLabel)
+            : undefined,
           action: 'Hacer merge',
         }, (current) => mergeWorktreeBranch(current, operation)); },
       },
@@ -589,7 +595,7 @@ app.whenReady().then(async () => {
     if (writing || discarding || fetching || session !== latestOpen || activeSelection !== active) return;
     writing = true;
     try {
-      const confirmed = await showAppDialog({ ...confirmation, detail: worktree.path, confirm: true });
+      const confirmed = await showAppDialog({ ...confirmation, confirm: true });
       if (!confirmed || session !== latestOpen || activeSelection !== active) return;
       const current = activeWorktrees.get(worktree.path);
       if (!current) return;
@@ -617,6 +623,7 @@ app.whenReady().then(async () => {
     const abort = selection.action === 'abort';
     return runMergeAction(worktree, activeSelection, latestOpen, {
       title: abort ? 'Abortar merge' : 'Finalizar merge',
+      detail: worktree.path,
       message: abort
         ? '¿Abortar el merge y descartar las resoluciones hechas durante esta operación?'
         : 'Confirma que resolviste los conflictos. Se prepararán los archivos en conflicto y se creará el commit de merge.',
