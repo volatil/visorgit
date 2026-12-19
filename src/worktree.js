@@ -1492,7 +1492,7 @@ function canDiscard(worktree, file) {
   if (isWindows && (worktree.nativePath
     ? file.path.includes('\\') || file.path.includes(':')
     : /^[a-z]:/i.test(file.path))) return false;
-  if (file.untracked) return true;
+  if (file.untracked || file.indexStatus === 'A') return true;
   return Boolean(worktree.head && file.indexStatus !== 'A' && file.worktreeStatus !== 'A' &&
     (file.indexStatus || file.worktreeStatus));
 }
@@ -1563,13 +1563,13 @@ async function discardChanges(worktree, file) {
   const name = file.path;
 
   try {
-    const tree = await git(worktree, ['ls-tree', '-z', head, '--', name]);
+    const tree = head ? await git(worktree, ['ls-tree', '-z', head, '--', name]) : Buffer.alloc(0);
     const [entry, terminator, ...extra] = tree.toString('utf8').split('\0');
     if (entry && (!/^(100(644|755)|120000) blob /.test(entry) || entry.slice(entry.indexOf('\t') + 1) !== name ||
         terminator !== '' || extra.length)) {
       return { error: 'El último commit debe contener esta ruta como archivo.' };
     }
-    if (!entry && (!file.conflict || tree.length)) {
+    if (!entry && (tree.length || (!file.conflict && file.indexStatus !== 'A'))) {
       return { error: 'El último commit debe contener esta ruta como archivo.' };
     }
 

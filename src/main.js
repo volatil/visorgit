@@ -1214,9 +1214,10 @@ app.whenReady().then(async () => {
     try {
       const [first] = targets;
       const multiple = targets.length > 1;
+      const removesFile = first.file.untracked || first.file.indexStatus === 'A';
       const detail = multiple
         ? `${targets.slice(0, 8).map(({ file, worktree }) => worktree.name ? `${file.path} (${worktree.name})` : file.path).join('\n')}${targets.length > 8 ? `\n… y ${targets.length - 8} más` : ''}\n\nLos cambios preparados y pendientes se perderán. Los archivos sin seguimiento se eliminarán.`
-        : `${first.file.path}\n\n${first.file.untracked
+        : `${first.file.path}\n\n${removesFile
           ? 'Se eliminará del disco y Git no tiene una versión para restaurarlo.'
           : first.file.conflict
             ? 'Se quitará el conflicto y se perderán los cambios de este archivo que no estén en HEAD. El stash de respaldo, si existe, se conservará.'
@@ -1225,13 +1226,13 @@ app.whenReady().then(async () => {
         title: 'Descartar cambios',
         message: multiple
           ? `¿Descartar los cambios de los ${targets.length} archivos seleccionados?`
-          : first.file.untracked
-            ? '¿Eliminar este archivo sin seguimiento?'
+          : removesFile
+            ? '¿Eliminar este archivo nuevo?'
             : first.file.conflict
               ? '¿Descartar el conflicto y restaurar la versión actual de HEAD?'
               : '¿Descartar los cambios de este archivo?',
         detail,
-        action: multiple ? 'Descartar todos' : first.file.untracked ? 'Eliminar archivo' : 'Descartar cambios',
+        action: multiple ? 'Descartar todos' : removesFile ? 'Eliminar archivo' : 'Descartar cambios',
         confirm: true,
       });
       if (!confirmed || session !== latestOpen) return;
@@ -1366,7 +1367,7 @@ app.whenReady().then(async () => {
             ? { path: selection.path, fileId: selection.fileId }
             : null;
         })
-        : [{ path, fileId }];
+        : canDiscard(worktree, file) ? [{ path, fileId }] : [];
       const discard = !discarding && !writing && discardTargets.length > 0 && discardTargets.every(Boolean)
         ? () => { void confirmDiscard(session, discardTargets); }
         : undefined;
