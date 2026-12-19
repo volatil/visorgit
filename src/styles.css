@@ -389,8 +389,6 @@ select {
 .branch-switch-options strong, .branch-switch-options small { display: block; }
 .branch-switch-options strong { font-size: 13px; }
 .branch-switch-options small { margin-top: 4px; color: var(--muted); font-size: 12px; font-weight: 400; line-height: 1.5; }
-.shortcuts-dialog { width: min(580px, calc(100% - 32px)); max-height: calc(100dvh - 40px); overflow: auto; }
-.shortcuts-content { padding: 22px; }
 .app-dialog-content p { margin: 0; overflow-wrap: anywhere; }
 .app-dialog-content .app-dialog-detail { margin-top: 10px; white-space: pre-wrap; color: var(--muted); font-size: 13px; }
 .rename-dialog h2 { margin: 0 0 18px; font-size: 18px; }
@@ -416,12 +414,19 @@ select {
   min-height: min(320px, 48dvh);
 }
 .settings-sidebar { padding: 16px 10px; border-right: 1px solid var(--border); }
-.settings-sidebar span {
+.settings-sidebar button {
   display: block;
+  width: 100%;
+  margin-bottom: 4px;
   padding: 10px;
   border-radius: 5px;
-  background: var(--raised);
+  border-color: transparent;
+  background: transparent;
   color: var(--text);
+  text-align: left;
+}
+.settings-sidebar button[aria-current='true'] {
+  background: var(--raised);
 }
 .settings-content { padding: 20px; }
 .settings-content h3 { margin: 0 0 12px; }
@@ -446,7 +451,6 @@ select {
 .shortcut-description span { margin-top: 3px; color: var(--muted); font-size: 11px; }
 .shortcut-keys { display: flex; align-items: center; gap: 5px; color: var(--muted); white-space: nowrap; }
 .shortcut-keys kbd { min-width: 22px; padding: 3px 6px; border: 1px solid #414b59; border-radius: 4px; background: #303842; color: var(--text); font: 12px var(--mono); text-align: center; }
-.shortcuts-content .rename-actions { margin-top: 18px; }
 
 label {
   display: block;

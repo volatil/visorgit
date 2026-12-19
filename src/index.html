@@ -161,57 +161,6 @@
     </form>
   </dialog>
 
-  <dialog id="shortcuts-dialog" class="rename-dialog shortcuts-dialog" aria-labelledby="shortcuts-title">
-    <div class="shortcuts-content">
-      <h2 id="shortcuts-title">Atajos</h2>
-      <section class="shortcuts-section" aria-labelledby="keyboard-shortcuts-title">
-        <h3 id="keyboard-shortcuts-title">Teclado</h3>
-        <div class="shortcuts-list">
-          <div class="shortcut-row">
-            <div class="shortcut-description"><strong>Abrir el selector de proyectos</strong><span>Busca y selecciona un proyecto guardado con el teclado.</span></div>
-            <div class="shortcut-keys"><kbd>Ctrl</kbd><span>+</span><kbd>T</kbd></div>
-          </div>
-          <div class="shortcut-row">
-            <div class="shortcut-description"><strong>Incluir o quitar los archivos resaltados del commit</strong><span>Si el foco está fuera de la selección, actúa sobre el archivo enfocado.</span></div>
-            <div class="shortcut-keys"><kbd>Espacio</kbd></div>
-          </div>
-          <div class="shortcut-row">
-            <div class="shortcut-description"><strong>Crear commit</strong><span>Requiere archivos marcados y un mensaje.</span></div>
-            <div class="shortcut-keys"><kbd>Ctrl</kbd><span>+</span><kbd>Enter</kbd></div>
-          </div>
-          <div class="shortcut-row">
-            <div class="shortcut-description"><strong>Pushear</strong><span>En un grupo, permite elegir las ramas.</span></div>
-            <div class="shortcut-keys"><kbd>Ctrl</kbd><span>+</span><kbd>P</kbd></div>
-          </div>
-          <div class="shortcut-row">
-            <div class="shortcut-description"><strong>Abrir el proyecto en Visual Studio Code</strong><span>Disponible al abrir un repositorio individual.</span></div>
-            <div class="shortcut-keys"><kbd>Ctrl</kbd><span>+</span><kbd>Shift</kbd><span>+</span><kbd>A</kbd></div>
-          </div>
-          <div class="shortcut-row">
-            <div class="shortcut-description"><strong>Cambiar pestaña del diff</strong><span>Con el foco en las pestañas.</span></div>
-            <div class="shortcut-keys"><kbd>←</kbd><span>/</span><kbd>→</kbd></div>
-          </div>
-        </div>
-      </section>
-      <section class="shortcuts-section" aria-labelledby="file-selection-shortcuts-title">
-        <h3 id="file-selection-shortcuts-title">Selección de archivos</h3>
-        <div class="shortcuts-list">
-          <div class="shortcut-row">
-            <div class="shortcut-description"><strong>Resaltar un rango de archivos</strong><span>No cambia las casillas del commit.</span></div>
-            <div class="shortcut-keys"><kbd>Shift</kbd><span>+</span><kbd>clic</kbd></div>
-          </div>
-          <div class="shortcut-row">
-            <div class="shortcut-description"><strong>Agregar o quitar un archivo del resaltado</strong><span>Espacio aplica el cambio a los archivos resaltados.</span></div>
-            <div class="shortcut-keys"><kbd>Ctrl</kbd><span>+</span><kbd>clic</kbd></div>
-          </div>
-        </div>
-      </section>
-      <div class="rename-actions">
-        <button id="close-shortcuts" class="secondary-button" type="button">Cerrar</button>
-      </div>
-    </div>
-  </dialog>
-
   <dialog id="settings-dialog" class="rename-dialog settings-dialog" aria-labelledby="settings-title">
     <form method="dialog">
       <header class="settings-header">
@@ -220,14 +169,68 @@
       </header>
       <div class="settings-body">
         <aside class="settings-sidebar" aria-label="Secciones">
-          <span aria-current="true">Apariencia</span>
+          <button type="button" data-settings-section="appearance" aria-controls="settings-appearance" aria-current="true">Apariencia</button>
+          <button type="button" data-settings-section="shortcuts" aria-controls="settings-shortcuts">Atajos de teclado</button>
         </aside>
-        <section class="settings-content" aria-labelledby="settings-diff-title">
+        <section id="settings-appearance" class="settings-content" aria-labelledby="settings-diff-title">
           <h3 id="settings-diff-title">Visor de cambios</h3>
           <label class="settings-option">
             <input id="wrap-diff-lines" type="checkbox" checked autofocus>
             Ajustar líneas al ancho del panel
           </label>
+        </section>
+        <section id="settings-shortcuts" class="settings-content" aria-labelledby="settings-shortcuts-title" hidden>
+          <h3 id="settings-shortcuts-title">Atajos de teclado</h3>
+          <section class="shortcuts-section" aria-labelledby="keyboard-shortcuts-title">
+            <h3 id="keyboard-shortcuts-title">Teclado</h3>
+            <div class="shortcuts-list">
+              <div class="shortcut-row">
+                <div class="shortcut-description"><strong>Abrir el selector de proyectos</strong><span>Busca y selecciona un proyecto guardado con el teclado.</span></div>
+                <div class="shortcut-keys"><kbd>Ctrl</kbd><span>+</span><kbd>T</kbd></div>
+              </div>
+              <div class="shortcut-row">
+                <div class="shortcut-description"><strong>Incluir o quitar los archivos resaltados del commit</strong><span>Si el foco está fuera de la selección, actúa sobre el archivo enfocado.</span></div>
+                <div class="shortcut-keys"><kbd>Espacio</kbd></div>
+              </div>
+              <div class="shortcut-row">
+                <div class="shortcut-description"><strong>Crear commit</strong><span>Requiere archivos marcados y un mensaje.</span></div>
+                <div class="shortcut-keys"><kbd>Ctrl</kbd><span>+</span><kbd>Enter</kbd></div>
+              </div>
+              <div class="shortcut-row">
+                <div class="shortcut-description"><strong>Pushear</strong><span>En un grupo, permite elegir las ramas.</span></div>
+                <div class="shortcut-keys"><kbd>Ctrl</kbd><span>+</span><kbd>P</kbd></div>
+              </div>
+          <div class="shortcut-row">
+            <div class="shortcut-description"><strong>Fetch / Pull</strong></div>
+            <div class="shortcut-keys"><kbd>Ctrl</kbd><span>+</span><kbd>F</kbd></div>
+          </div>
+          <div class="shortcut-row">
+            <div class="shortcut-description"><strong>Aumentar, reducir o restablecer el zoom</strong></div>
+            <div class="shortcut-keys"><kbd>Ctrl</kbd><span>+</span><kbd>+</kbd><span>/</span><kbd>−</kbd><span>/</span><kbd>0</kbd></div>
+          </div>
+              <div class="shortcut-row">
+                <div class="shortcut-description"><strong>Abrir el proyecto en Visual Studio Code</strong><span>Disponible al abrir un repositorio individual.</span></div>
+                <div class="shortcut-keys"><kbd>Ctrl</kbd><span>+</span><kbd>Shift</kbd><span>+</span><kbd>A</kbd></div>
+              </div>
+              <div class="shortcut-row">
+                <div class="shortcut-description"><strong>Cambiar pestaña del diff</strong><span>Con el foco en las pestañas.</span></div>
+                <div class="shortcut-keys"><kbd>←</kbd><span>/</span><kbd>→</kbd></div>
+              </div>
+            </div>
+          </section>
+          <section class="shortcuts-section" aria-labelledby="file-selection-shortcuts-title">
+            <h3 id="file-selection-shortcuts-title">Selección de archivos</h3>
+            <div class="shortcuts-list">
+              <div class="shortcut-row">
+                <div class="shortcut-description"><strong>Resaltar un rango de archivos</strong><span>No cambia las casillas del commit.</span></div>
+                <div class="shortcut-keys"><kbd>Shift</kbd><span>+</span><kbd>clic</kbd></div>
+              </div>
+              <div class="shortcut-row">
+                <div class="shortcut-description"><strong>Agregar o quitar un archivo del resaltado</strong><span>Espacio aplica el cambio a los archivos resaltados.</span></div>
+                <div class="shortcut-keys"><kbd>Ctrl</kbd><span>+</span><kbd>clic</kbd></div>
+              </div>
+            </div>
+          </section>
         </section>
       </div>
       <footer class="rename-actions settings-footer">

@@ -90,10 +90,25 @@ function applyDiffWrapping() {
   workspace.classList.toggle('wrap-diff-lines', wrapDiffLines.checked);
 }
 applyDiffWrapping();
-document.querySelector('#open-settings').addEventListener('click', () => {
+const settingsSections = [...settingsDialog.querySelectorAll('[data-settings-section]')];
+function selectSettingsSection(section) {
+  for (const button of settingsSections) {
+    const selected = button.dataset.settingsSection === section;
+    if (selected) button.setAttribute('aria-current', 'true');
+    else button.removeAttribute('aria-current');
+    document.getElementById(button.getAttribute('aria-controls')).hidden = !selected;
+  }
+}
+function openSettings(section) {
   wrapDiffLines.checked = workspace.classList.contains('wrap-diff-lines');
+  selectSettingsSection(section);
   settingsDialog.showModal();
-});
+  settingsSections.find((button) => button.dataset.settingsSection === section).focus();
+}
+for (const button of settingsSections) {
+  button.addEventListener('click', () => selectSettingsSection(button.dataset.settingsSection));
+}
+document.querySelector('#open-settings').addEventListener('click', () => openSettings('appearance'));
 settingsDialog.querySelector('form').addEventListener('submit', (event) => {
   if (event.submitter?.value !== 'save') return;
   applyDiffWrapping();
@@ -107,9 +122,7 @@ new ResizeObserver(() => {
 const workspaceSplitter = document.querySelector('#workspace-splitter');
 const repositoryActions = document.querySelector('#repository-actions');
 const repositoryMenu = document.querySelector('#repository-menu');
-const shortcutsDialog = document.querySelector('#shortcuts-dialog');
 const showShortcutsButton = document.querySelector('#show-shortcuts');
-const closeShortcutsButton = document.querySelector('#close-shortcuts');
 let repositoryContext;
 let renameTargetPath;
 const fileActionButtons = repositoryMenu.querySelectorAll('[data-file-action]');
@@ -741,11 +754,9 @@ repositoryMenu.addEventListener('click', (event) => {
 });
 
 showShortcutsButton.addEventListener('click', () => {
-  shortcutsDialog.showModal();
-  closeShortcutsButton.focus();
+  openSettings('shortcuts');
+  settingsDialog.addEventListener('close', () => savedRepoTrigger.focus(), { once: true });
 });
-closeShortcutsButton.addEventListener('click', () => shortcutsDialog.close());
-shortcutsDialog.addEventListener('close', () => savedRepoTrigger.focus());
 
 function isSavedRepoInteraction(target) {
   return savedRepoPicker.contains(target) || Boolean(repositoryContext && repositoryMenu.contains(target));
