@@ -941,7 +941,7 @@ app.whenReady().then(async () => {
             await openInCode(repo.path, files);
           } catch {
             return process.platform === 'win32'
-              ? 'No se pudo abrir VS Code. Comprueba que el comando code esté disponible en Ubuntu WSL.'
+              ? 'No se pudo abrir VS Code. Comprueba que Visual Studio Code esté instalado en Windows.'
               : 'No se pudo abrir VS Code. Comprueba que el comando code esté disponible en el PATH.';
           }
         },
@@ -1310,7 +1310,7 @@ app.whenReady().then(async () => {
       fileAction('copy-relative', `Copiar ruta relativa ${subject}`, () => clipboard.writeText(file?.path ?? '.'), 'No se pudo copiar la ruta al portapapeles.'),
       fileAction('open-code', 'Abrir en Visual Studio Code', () => openInCode(absolute),
         process.platform === 'win32'
-          ? 'No se pudo abrir el archivo en Visual Studio Code. Comprueba que exista y que el comando code esté disponible en Ubuntu WSL.'
+          ? 'No se pudo abrir el archivo en Visual Studio Code. Comprueba que el archivo exista y que Visual Studio Code esté instalado en Windows.'
           : 'No se pudo abrir el archivo en Visual Studio Code. Comprueba que exista y que el comando code esté disponible en el PATH.',
         supported && fileExists),
       fileAction('show-explorer', file ? 'Abrir carpeta del archivo' : 'Abrir carpeta del repositorio', () => openContainingFolder(absolute, !file), 'No se pudo abrir la carpeta del archivo.',

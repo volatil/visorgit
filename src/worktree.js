@@ -90,16 +90,45 @@ async function openInCode(path, conflictingFiles = []) {
     return;
   }
 
-  const type = await runInWsl(['stat', '-L', '--format=%F', '--', path]);
-  const isDirectory = type.toString('utf8').trim() === 'directory';
-  const option = isDirectory ? '--folder-uri' : '--file-uri';
-  const encoded = path.split('/').map(encodeURIComponent).join('/');
-  await runInWsl(['code', '--reuse-window', option, `vscode-remote://wsl+${distribution}${encoded}`]);
-  if (isDirectory) {
-    for (const file of conflictingFiles) {
-      await runInWsl(['code', '--reuse-window', absoluteFilePath(path, file)]);
-    }
+  const windowsPath = (location) => mountedWindowsPath(location)
+    || `\\\\wsl.localhost\\${distribution}${location.replace(/\//g, '\\')}`;
+  const target = windowsPath(path);
+  const info = await stat(target);
+  const files = info.isDirectory()
+    ? conflictingFiles.map((file) => windowsPath(absoluteFilePath(path, file))) : [];
+  const executable = await findWindowsCode();
+  const env = { ...process.env };
+  delete env.ELECTRON_RUN_AS_NODE;
+  await new Promise((resolve, reject) => {
+    const child = spawn(executable, ['--reuse-window', target, ...files], {
+      detached: true,
+      stdio: 'ignore',
+      env,
+    });
+    child.once('error', reject);
+    child.once('spawn', () => {
+      child.unref();
+      resolve();
+    });
+  });
+}
+
+async function findWindowsCode() {
+  const directories = [
+    ...(process.env.PATH ?? '').split(';').map((directory) => directory.replace(/^"|"$/g, '')),
+    ...[process.env.LOCALAPPDATA && win32.join(process.env.LOCALAPPDATA, 'Programs'),
+      process.env.ProgramFiles, process.env['ProgramFiles(x86)']]
+      .filter(Boolean).map((directory) => win32.join(directory, 'Microsoft VS Code')),
+  ];
+  for (const directory of new Set(directories)) {
+    if (!/^[a-z]:[\\/]/i.test(directory)) continue;
+    const root = win32.basename(win32.normalize(directory)).toLowerCase() === 'bin'
+      ? win32.dirname(directory) : directory;
+    const executable = win32.join(root, 'Code.exe');
+    const info = await stat(executable).catch(() => null);
+    if (info?.isFile()) return executable;
   }
+  throw new Error('No se encontró Code.exe en Windows.');
 }
 
 async function desktopPath(path) {

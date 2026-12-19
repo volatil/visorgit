@@ -21,7 +21,7 @@ Pulsa **Agregar repositorio** y selecciona la carpeta raíz del worktree. En Lin
 
 Los worktrees se guardan automáticamente al abrirlos. En **Repositorios guardados** aparecen agrupados por el nombre de su carpeta final. Al seleccionar una ruta se cargan sus cambios. Al seleccionar un grupo, como **tag_navidad · 3 worktrees**, se cargan los cambios de todos sus worktrees. La flecha junto al selector abre el menú con **Agregar repositorio**, **Renombrar repositorio** y **Remover repositorio**. Remover un repositorio quita su entrada de la lista.
 
-El menú de la flecha permite copiar la ruta absoluta o relativa del archivo cuyo diff está abierto, abrirlo en Visual Studio Code y abrir su carpeta en el gestor de archivos. Las mismas acciones están disponibles con clic derecho sobre el archivo. En Linux, la ruta absoluta es local y VS Code requiere el comando `code` en el PATH. En Windows se conserva la ruta absoluta en formato WSL y VS Code requiere el comando `code` en Ubuntu WSL.
+El menú de la flecha permite copiar la ruta absoluta o relativa del archivo cuyo diff está abierto, abrirlo en Visual Studio Code y abrir su carpeta en el gestor de archivos. Las mismas acciones están disponibles con clic derecho sobre el archivo. En Linux, la ruta absoluta es local y VS Code requiere el comando `code` en el PATH. En Windows se conserva la ruta absoluta en formato WSL y VisorGit inicia Visual Studio Code desde Windows. Los archivos del sistema de archivos de Ubuntu se abren mediante su ruta de red de Windows.
 
 Para restaurar un archivo modificado a la versión del último commit, haz clic derecho en su fila, elige **Descartar cambios** y confirma. La acción elimina los cambios preparados y pendientes de ese archivo.
 
