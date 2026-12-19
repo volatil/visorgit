@@ -14,6 +14,7 @@ function handleKeyboardShortcut(event, {
   onPush,
   onFetch,
   onOpenProjects,
+  onOpenBranches,
   onOpenProject,
   onAdjustZoom,
 }) {
@@ -39,6 +40,11 @@ function handleKeyboardShortcut(event, {
   }
 
   const key = typeof event.key === 'string' ? event.key.toLowerCase() : undefined;
+  if (key === 'r') {
+    event.preventDefault();
+    if (!event.repeat && !dialogOpen) onOpenBranches?.();
+    return true;
+  }
   const action = event.key === 'Enter'
     ? 'commit'
     : key === 'p'

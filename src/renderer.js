@@ -1320,6 +1320,11 @@ document.addEventListener('keydown', (event) => {
     onCommit: () => commitButton.click(),
     onPush: () => pushButton.click(),
     onFetch: () => fetchButton.click(),
+    onOpenBranches: () => {
+      if (branch.disabled || branchPicker.hidden) return;
+      if (branchPopup.hidden) void openBranchPicker();
+      else branchSearch.focus();
+    },
     onOpenProjects: () => {
       if (savedRepoTrigger.disabled) return;
       if (savedRepoPopup.hidden) openSavedRepoPicker();
