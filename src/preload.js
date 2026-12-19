@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld('visorgit', {
   refreshWorktree: () => ipcRenderer.invoke('worktree:refresh'),
   readBranches: (paths) => ipcRenderer.invoke('worktree:branches', paths),
   showBranchMenu: (selection) => ipcRenderer.invoke('worktree:branch-menu', selection),
+  resolveMerge: (selection) => ipcRenderer.invoke('worktree:resolve-merge', selection),
   onBranchRenameRequested: (show) => { ipcRenderer.on('worktree:branch-rename-request', (_event, selection) => show(selection)); },
   renameWorktreeBranch: (selection) => ipcRenderer.invoke('worktree:rename-branch', selection),
   onBranchesChanged: (refresh) => { ipcRenderer.on('worktree:branches-changed', () => refresh()); },

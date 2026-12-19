@@ -654,6 +654,7 @@ async function restoreWorktreeStash(repo, hash) {
 async function fetchAndPullWorktree(repo, { confirmStash, onConflicts } = {}) {
   const fetched = await fetchWorktree(repo);
   if (fetched.error) return fetched;
+  if (fetched.mergeHead) return { error: 'Finaliza o aborta el merge antes de hacer pull.' };
   if (!fetched.branch) return { error: 'Fetch completado. Selecciona una rama local para hacer pull desde origin.' };
   if (fetched.branch !== repo.branch || fetched.head !== repo.head) {
     return { error: 'Fetch completado. La rama o sus commits cambiaron. Vuelve a intentar el pull.' };
@@ -801,11 +802,12 @@ async function readWorktree(repo, verifiedLocation) {
     }
     for (const file of status.files) file.views = diffViews(file);
     status.files = status.files.filter(({ views }) => views.length);
-    const [push, stashes] = await Promise.all([
+    const [push, stashes, mergeHead] = await Promise.all([
       readPushState(repo, status).catch(() => null),
       listBranchChangeStashes(repo, status.branch, status.head).catch(() => []),
+      readMergeHead(repo),
     ]);
-    return { path, nativePath, gitExe, ...status, push, stashes };
+    return { path, nativePath, gitExe, ...status, push, stashes, mergeHead };
   } catch (error) {
     if (error.killed) return { error: 'Git tardó demasiado en leer los cambios.', normalizedPath: path };
     return { error: 'No se pudo leer el estado de Git en este árbol de trabajo.', normalizedPath: path };
@@ -894,6 +896,62 @@ async function validateBranchMutation(repo, selection) {
     return { error: 'La referencia de la rama cambió. Actualiza la lista de ramas e inténtalo de nuevo.' };
   }
   return { current, branch, branches: available.branches };
+}
+
+async function readMergeHead(repo) {
+  return (await git(repo, ['rev-parse', '--verify', '--quiet', 'MERGE_HEAD'], true)).toString().trim() || null;
+}
+
+async function mergeWorktreeBranch(repo, selection) {
+  const validated = await validateBranchMutation(repo, selection);
+  if (validated.error) return validated;
+  const { current, branch } = validated;
+  if (!current.head || !current.branch || branch.current || branch.remoteDefault) {
+    return { error: 'Selecciona otra rama para integrarla en la rama actual.' };
+  }
+  if (current.mergeHead) return { error: 'Finaliza o aborta el merge en curso.' };
+  const dirty = await git(current, ['status', '--porcelain=v2', '-z', '--untracked-files=all']);
+  if (dirty.length) return { error: 'Guarda los cambios locales antes de iniciar el merge.' };
+  for (const marker of ['CHERRY_PICK_HEAD', 'REVERT_HEAD', 'REBASE_HEAD', 'rebase-apply', 'rebase-merge', 'sequencer', 'BISECT_START']) {
+    const location = (await git(current, ['rev-parse', '--path-format=absolute', '--git-path', marker])).toString().trimEnd();
+    const local = current.nativePath ? location : await desktopPath(location);
+    const exists = await stat(local).then(() => true, (error) => {
+      if (error.code === 'ENOENT') return false;
+      throw error;
+    });
+    if (exists) return { error: 'Termina la operación Git en curso antes de iniciar el merge.' };
+  }
+  try {
+    await git(current, ['merge', '--ff', '--no-edit', branch.hash]);
+    return { changed: true };
+  } catch {
+    const worktree = await readWorktree(current);
+    if (worktree.mergeHead) return { changed: true, worktree };
+    return { changed: true, error: 'Git no pudo integrar la rama. Revisa el estado del repositorio.' };
+  }
+}
+
+async function resolveWorktreeMerge(repo, selection) {
+  const current = await readWorktree(repo);
+  if (current.error) return current;
+  if (current.branch !== selection.branch || current.head !== selection.head ||
+      !current.mergeHead || current.mergeHead !== selection.mergeHead) {
+    return { error: 'El merge cambió. Actualiza el repositorio y vuelve a intentarlo.' };
+  }
+  try {
+    if (selection.action === 'abort') await git(current, ['merge', '--abort']);
+    else {
+      const conflicts = current.files.filter(({ conflict }) => conflict);
+      if (conflicts.some(({ unsupportedPath, submodule }) => unsupportedPath || submodule)) {
+        return { error: 'Prepara las resoluciones de estos conflictos desde Git antes de finalizar.' };
+      }
+      if (conflicts.length) await git(current, ['add', '-A', '--', ...conflicts.map(({ path }) => path)]);
+      await git(current, ['commit', '--no-edit']);
+    }
+    return { changed: true };
+  } catch {
+    return { changed: true, error: 'Git no pudo completar la acción. Revisa el estado del merge.' };
+  }
 }
 
 async function validatedBranchName(repo, value) {
@@ -1522,6 +1580,7 @@ async function commitLines(worktree, selections, message, fullIds = []) {
   const current = await readWorktree(worktree);
   if (current.error) return current;
   if (!current.head || !current.branch || current.head !== worktree.head || current.branch !== worktree.branch) return changed;
+  if (current.mergeHead) return { error: 'Finaliza o aborta el merge antes de crear otro commit.' };
   const lineSelections = (Array.isArray(selections) ? selections : [selections]).map((selection) => ({
     ...selection, file: current.files.find(({ id }) => id === selection.id),
   }));
@@ -1619,6 +1678,7 @@ async function commitFiles(worktree, fileIds, message, confirmedConflictIds = []
   const { path } = worktree;
   const current = await readWorktree(worktree);
   if (current.error) return { error: current.error };
+  if (current.mergeHead) return { error: 'Finaliza o aborta el merge antes de crear otro commit.' };
   if (!current.branch || current.branch !== worktree.branch || current.head !== worktree.head) {
     return { error: 'La rama o el último commit cambió. Actualiza la lista y vuelve a intentarlo.' };
   }
@@ -1681,6 +1741,7 @@ async function commitFiles(worktree, fileIds, message, confirmedConflictIds = []
 async function pushBranch(worktree) {
   const current = await readWorktree(worktree);
   if (current.error) return { error: current.error };
+  if (current.mergeHead) return { error: 'Finaliza o aborta el merge antes de hacer push.' };
   function matchesTarget({ push, branch, head }) {
     return push && branch === worktree.branch && head === worktree.head && push.key === worktree.push?.key;
   }
@@ -1807,6 +1868,8 @@ async function revertLatestCommit(worktree, selection, pendingOnly) {
 }
 
 module.exports = {
+  mergeWorktreeBranch,
+  resolveWorktreeMerge,
   trashWslWorktree,
   cloneRepository,
   discoverGithubCredentials,

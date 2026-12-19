@@ -820,6 +820,7 @@ function resetWorktreeView() {
   filterModifiedFiles();
   pendingCommits.replaceChildren();
   pendingCommits.hidden = true;
+  document.querySelector('#active-merges').hidden = true;
   checkedFiles = new Set();
   checkedFileVersions = new Map();
   resetDiff();
@@ -1191,11 +1192,12 @@ function updateGitButtons() {
   fileSelectionLabel.textContent = activeView
     ? `${total} ${total === 1 ? 'archivo modificado' : 'archivos modificados'}${selected ? ` (${selected}/${total} seleccionados)` : ''}`
     : 'Archivos con cambios';
-  commitButton.disabled = busy || !selected || !commitMessage.value.trim();
+  const merging = members.some(({ mergeHead }) => mergeHead);
+  commitButton.disabled = busy || merging || !selected || !commitMessage.value.trim();
   aiCommitButton.disabled = busy || generatingCommitMessage || !activeView;
   const hasPendingPush = pendingBranches().length > 0;
-  pushButton.disabled = busy || !hasPendingPush;
-  cleanWorktree.hidden = busy || total > 0 || hasPendingPush ||
+  pushButton.disabled = busy || merging || !hasPendingPush;
+  cleanWorktree.hidden = busy || merging || total > 0 || hasPendingPush ||
     !members.length || members.some(({ error }) => error);
   fetchButton.disabled = busy || checkingRemote || !members.length;
   fetchCount.hidden = !incoming;
@@ -2439,6 +2441,31 @@ function renderWorktreeGroup(groupName, members) {
 }
 
 function renderPendingCommits() {
+  const activeMerges = document.querySelector('#active-merges');
+  activeMerges.replaceChildren();
+  const merging = (activeView?.members ?? []).filter(({ mergeHead }) => mergeHead);
+  activeMerges.hidden = merging.length === 0;
+  for (const { path, name, branch, head, mergeHead } of merging) {
+    const card = document.createElement('article');
+    card.className = 'pending-commit';
+    const label = document.createElement('strong');
+    label.textContent = `Merge en curso · ${name || branch}`;
+    const actions = document.createElement('div');
+    actions.className = 'merge-actions';
+    for (const [action, title] of [['finish', 'Finalizar merge'], ['abort', 'Abortar merge']]) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'secondary-button';
+      button.textContent = title;
+      button.addEventListener('click', () => {
+        void window.visorgit.resolveMerge({ path, branch, head, mergeHead, action })
+          .catch(() => showWorktreeError('No se pudo completar la operación de merge.'));
+      });
+      actions.append(button);
+    }
+    card.append(label, actions);
+    activeMerges.append(card);
+  }
   pendingCommits.replaceChildren();
   const members = (activeView?.members ?? []).filter(({ push }) =>
     push?.pendingCommit && (push.publish || push.ahead > 0));

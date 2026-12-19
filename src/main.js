@@ -28,7 +28,7 @@ const { pathToFileURL } = require('node:url');
 const { parseEnv } = require('node:util');
 const { createAvatarLoader } = require('./github-avatar');
 const { createCloneService } = require('./clone-repositories');
-const { readGithubRepo, trashWslWorktree } = require('./worktree');
+const { readGithubRepo, trashWslWorktree, mergeWorktreeBranch, resolveWorktreeMerge } = require('./worktree');
 const { openWorktree, readBranches, renameWorktreeBranch, deleteWorktreeBranch, switchWorktreeBranch, createWorktreeBranch, readBranchChangeStashFiles, readBranchChangeStashDiff, restoreBranchChangeStash, discardBranchChangeStash, readDiff, readHistory, readCommitHistory, readHistoryCommitInfo, readGithubHttpsCredential, canDiscard, discardChanges, commitFiles, commitLines, fetchBranch, fetchAndPullWorktree, pushBranch, revertPendingCommit, revertHistoryCommit, absoluteFilePath, openInCode, desktopPath } = require('./worktree');
 const {
   addSavedWorktree,
@@ -568,11 +568,60 @@ app.whenReady().then(async () => {
       },
       { type: 'separator' },
       {
+        label: 'Merge con la rama actual',
+        enabled: mutation && Boolean(worktree.branch && worktree.head) &&
+          !worktree.mergeHead && !branch.current && !branch.remoteDefault,
+        click: () => { void runMergeAction(worktree, active, session, {
+          title: 'Merge con la rama actual',
+          message: `¿Integrar ${branch.name} en ${worktree.branch}?`,
+          action: 'Hacer merge',
+        }, (current) => mergeWorktreeBranch(current, operation)); },
+      },
+      {
         label: 'Eliminar',
         enabled: mutation && !branch.current && !branch.remoteDefault,
         click: () => { void confirmBranchDelete(worktree, operation, active, session); },
       },
     ]).popup({ window });
+  });
+
+  async function runMergeAction(worktree, active, session, confirmation, execute) {
+    if (writing || discarding || fetching || session !== latestOpen || activeSelection !== active) return;
+    writing = true;
+    try {
+      const confirmed = await showAppDialog({ ...confirmation, detail: worktree.path, confirm: true });
+      if (!confirmed || session !== latestOpen || activeSelection !== active) return;
+      const current = activeWorktrees.get(worktree.path);
+      if (!current) return;
+      const result = await applyBranchOperation(worktree.path, active, await execute(current));
+      if (session !== latestOpen || window.isDestroyed()) return;
+      if (result.changed) {
+        window.webContents.send('worktree:changed');
+        window.webContents.send('worktree:branches-changed');
+      }
+      if (result.error) await showFileError(result.error);
+    } catch {
+      if (session === latestOpen) await showFileError('No se pudo completar la operación de merge.');
+    } finally {
+      writing = false;
+    }
+  }
+
+  ipcMain.handle('worktree:resolve-merge', (event, selection) => {
+    if (!isAppWindow(event) || !['finish', 'abort'].includes(selection?.action)) return;
+    const worktree = activeWorktrees.get(selection.path);
+    if (!worktree?.mergeHead || worktree.mergeHead !== selection.mergeHead ||
+        worktree.branch !== selection.branch || worktree.head !== selection.head) {
+      return showFileError('El merge cambió. Actualiza la lista e inténtalo nuevamente.');
+    }
+    const abort = selection.action === 'abort';
+    return runMergeAction(worktree, activeSelection, latestOpen, {
+      title: abort ? 'Abortar merge' : 'Finalizar merge',
+      message: abort
+        ? '¿Abortar el merge y descartar las resoluciones hechas durante esta operación?'
+        : 'Confirma que resolviste los conflictos. Se prepararán los archivos en conflicto y se creará el commit de merge.',
+      action: abort ? 'Abortar merge' : 'Finalizar merge',
+    }, (current) => resolveWorktreeMerge(current, selection));
   });
 
   async function confirmBranchDelete(worktree, selection, active, session) {
