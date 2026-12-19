@@ -576,7 +576,7 @@ app.whenReady().then(async () => {
           !worktree.mergeHead && !branch.current && !branch.remoteDefault,
         click: () => { void runMergeAction(worktree, active, session, {
           title: 'Merge con la rama actual',
-          message: `¿Integrar ${branch.name} en ${worktree.branch}?`,
+          message: `¿Integrar «${branch.name}» en «${worktree.branch}»?`,
           detail: active?.type === 'group'
             ? (duplicateLabel ? `${worktreeLabel} · ${worktree.path}` : worktreeLabel)
             : undefined,
