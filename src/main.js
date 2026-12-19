@@ -197,6 +197,7 @@ app.whenReady().then(async () => {
   let choosingFolder = false;
   let discarding = false;
   let writing = false;
+  let browsingDuringWrite = false;
   let fetching;
   function activeWorktreeMap(members) {
     return new Map(members.filter(({ error }) => !error).map((member) => [member.path, member]));
@@ -320,7 +321,7 @@ app.whenReady().then(async () => {
     if (!isAppWindow(event)) {
       return { error: 'No se pudo abrir el árbol de trabajo desde esta ventana.' };
     }
-    if (writing) return { error: 'Espera a que termine la operación en curso.' };
+    if (writing && !browsingDuringWrite) return { error: 'Espera a que termine la operación en curso.' };
     const request = ++latestOpen;
     const selection = { type: 'worktree', worktrees: [] };
     activeSelection = selection;
@@ -347,7 +348,7 @@ app.whenReady().then(async () => {
     if (!isAppWindow(event) || typeof groupName !== 'string') {
       return { error: 'No se pudo abrir el grupo desde esta ventana.' };
     }
-    if (writing) return { error: 'Espera a que termine la operación en curso.' };
+    if (writing && !browsingDuringWrite) return { error: 'Espera a que termine la operación en curso.' };
     const worktrees = findSavedWorktreeGroup(savedWorktrees, groupName);
     if (!worktrees) return { error: 'El grupo ya no contiene varios worktrees guardados.' };
 
@@ -905,8 +906,9 @@ app.whenReady().then(async () => {
     return readCommitHistory(worktree, hash, file);
   });
 
-  async function writeWorktrees(worktrees, write) {
+  async function writeWorktrees(worktrees, write, { allowBrowsing = false } = {}) {
     writing = true;
+    browsingDuringWrite = allowBrowsing;
     try {
       const results = [];
       for (const worktree of worktrees) {
@@ -914,6 +916,7 @@ app.whenReady().then(async () => {
       }
       return { results };
     } finally {
+      browsingDuringWrite = false;
       writing = false;
     }
   }
@@ -956,7 +959,7 @@ app.whenReady().then(async () => {
               : 'No se pudo abrir VS Code. Comprueba que el comando code esté disponible en el PATH.';
           }
         },
-      }));
+      }), { allowBrowsing: true });
     }
     if (fetching) return fetching.selection === activeSelection ? fetching.result : { skipped: true };
     const worktrees = [...activeWorktrees.values()].filter(({ push }) => push);
@@ -1026,6 +1029,7 @@ app.whenReady().then(async () => {
     }
 
     if (conflictDetails.length) {
+      const session = latestOpen;
       const confirmed = await showAppDialog({
         title: 'Confirmar archivos resueltos',
         message: 'Se preparará el contenido actual de estos archivos y se incluirá en el commit.',
@@ -1035,6 +1039,9 @@ app.whenReady().then(async () => {
         confirm: true,
       });
       if (!confirmed) return { cancelled: true, message: 'Commit cancelado. No se preparó ni confirmó ningún archivo.' };
+      if (session !== latestOpen || writing || discarding) {
+        return { error: 'Cambió el repositorio o comenzó otra operación. Revisa la selección y vuelve a intentarlo.' };
+      }
     }
 
     return writeWorktrees(worktrees.keys(), (worktree) => {
@@ -1050,7 +1057,7 @@ app.whenReady().then(async () => {
       message.trim(),
       confirmedConflictIds.get(worktree) ?? [],
       );
-    });
+    }, { allowBrowsing: true });
   });
 
   ipcMain.handle('worktree:push', (event, selections) => {

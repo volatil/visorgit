@@ -238,6 +238,8 @@ let renameBranchBusy = false;
 let pendingBranchRename;
 let opening = false;
 let writing = false;
+let committing = false;
+let refreshAfterOpen = false;
 let checkingRemote = false;
 let manualFetch = false;
 let checkedFiles = new Set();
@@ -548,10 +550,10 @@ function closeSavedRepoPicker(returnFocus = false) {
 }
 
 function updateSavedWorktreeButtons() {
-  const busy = opening || writing;
+  const busy = opening || writing || manualFetch;
   const canEdit = !busy && menuWorktree()?.type === 'worktree';
-  savedRepositories.disabled = busy || !savedWorktrees.length;
-  savedRepoTrigger.disabled = busy;
+  savedRepoTrigger.disabled = opening || (writing && !committing);
+  savedRepositories.disabled = savedRepoTrigger.disabled || !savedWorktrees.length;
   addSavedButton.disabled = busy;
   renameSavedButton.disabled = !canEdit;
   removeSavedButton.disabled = !canEdit;
@@ -576,7 +578,7 @@ function menuFileTarget() {
 
 function updateFileActionButtons() {
   const { file, path } = menuFileTarget();
-  const available = !opening && !writing && (file ? !file.unsupportedPath : Boolean(path));
+  const available = !savedRepoTrigger.disabled && (file ? !file.unsupportedPath : Boolean(path));
   const exists = !file || (file.worktreeStatus !== 'D' && (file.indexStatus !== 'D' || file.untracked));
   const subject = file ? 'archivo' : 'repositorio';
   for (const button of fileActionButtons) {
@@ -786,7 +788,7 @@ repositoryActions.addEventListener('keydown', (event) => {
 for (const button of fileActionButtons) {
   button.addEventListener('click', async () => {
     const { file, path } = menuFileTarget();
-    if (!path || opening || writing) return;
+    if (!path || savedRepoTrigger.disabled) return;
     try {
       await window.visorgit.runFileAction(path, file?.id ?? null, button.dataset.fileAction);
     } catch {
@@ -836,7 +838,9 @@ function resetWorktreeView() {
   checkedFileVersions = new Map();
   resetDiff();
   savedDiffLines = new Map();
-  for (const button of [fetchButton, commitButton, pushButton]) resetButtonFeedback(button);
+  if (!manualFetch) resetButtonFeedback(fetchButton);
+  if (!committing) resetButtonFeedback(commitButton);
+  resetButtonFeedback(pushButton);
   operationStatus.textContent = '';
   updateSavedWorktreeButtons();
   updateGitButtons();
@@ -866,6 +870,10 @@ function finishWorktreeOpen() {
   opening = false;
   updateSavedWorktreeButtons();
   updateGitButtons();
+  if (refreshAfterOpen) {
+    refreshAfterOpen = false;
+    void refreshWorktree();
+  }
 }
 
 savedRepositories.addEventListener('change', () => {
@@ -873,7 +881,7 @@ savedRepositories.addEventListener('change', () => {
   renderSavedRepoOptions();
   updateSavedWorktreeButtons();
   const selection = selectedSavedWorktree();
-  if (!selection || opening || writing) return;
+  if (!selection || savedRepositories.disabled) return;
   if (selection.type === 'group') {
     void openSavedGroup(selection.name);
     return;
@@ -1156,7 +1164,7 @@ function updateGitButtons() {
   rememberDiffLines();
   for (const button of diffLines.querySelectorAll('.diff-line-toggle')) button.disabled = busy;
   for (const checkbox of checkboxes) {
-    checkbox.disabled = writing;
+    checkbox.disabled = busy;
     const partial = matchesSavedDiff(checkbox.dataset.path, checkbox.dataset.id);
     if (partial) {
       checkbox.dataset.lineSelection = '';
@@ -1282,7 +1290,7 @@ files.addEventListener('change', (event) => {
 });
 files.addEventListener('dblclick', async (event) => {
   const row = event.target.closest('.file-select');
-  if (!row || opening || writing || event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) return;
+  if (!row || savedRepoTrigger.disabled || event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) return;
   try {
     await window.visorgit.runFileAction(row.dataset.worktreePath, row.dataset.fileId, 'open-code');
   } catch {
@@ -1332,7 +1340,7 @@ document.addEventListener('keydown', (event) => {
     },
     onOpenProject: async () => {
       const path = repositoryActionPath();
-      if (!path || opening || writing) return;
+      if (!path || savedRepoTrigger.disabled) return;
       try {
         await window.visorgit.runFileAction(path, null, 'open-code');
       } catch {
@@ -1399,25 +1407,31 @@ async function checkRemote(manual = false) {
   const session = worktreeSession;
   checkingRemote = true;
   manualFetch = manual;
+  if (manual) updateSavedWorktreeButtons();
   updateGitButtons();
   if (manual) showButtonFeedback(fetchButton, 'loading', 'Descargando e integrando cambios…');
 
   let feedback;
   try {
     const result = await window.visorgit.fetchWorktrees(manual);
-    if (session !== worktreeSession) return;
     if (manual) {
       feedback = operationResult(result, () => 'Fetch y pull completados.');
+      if (!result.skipped) {
+        if (opening) refreshAfterOpen = true;
+        else await refreshWorktree();
+      }
+    } else if (session === worktreeSession && !result.skipped) {
+      await refreshWorktree();
     }
-    if (!result.skipped) await refreshWorktree();
   } catch {
     feedback = { state: 'error', message: 'No se pudo completar Fetch / Pull.' };
   } finally {
     checkingRemote = false;
     manualFetch = false;
-    if (manual && session === worktreeSession && feedback) {
+    if (manual && feedback) {
       showButtonFeedback(fetchButton, feedback.state, feedback.message);
     }
+    if (manual) updateSavedWorktreeButtons();
     updateGitButtons();
   }
 }
@@ -1426,6 +1440,7 @@ fetchButton.addEventListener('click', () => void checkRemote(true));
 setInterval(() => void checkRemote(), 120_000);
 
 async function runGitOperation(button, { working, failure, success, run, clearMessage = false, afterSuccess }) {
+  const session = worktreeSession;
   writing = true;
   commitMessage.readOnly = true;
   updateSavedWorktreeButtons();
@@ -1438,12 +1453,15 @@ async function runGitOperation(button, { working, failure, success, run, clearMe
   } catch {
     feedback = { state: 'error', message: failure };
   } finally {
-    await refreshWorktree();
+    if (opening) refreshAfterOpen = true;
+    else await refreshWorktree();
+    committing = false;
     writing = false;
     commitMessage.readOnly = false;
     showButtonFeedback(button, feedback.state, feedback.message);
-    finishWorktreeOpen();
-    if (feedback.state === 'success' && !feedback.cancelled) afterSuccess?.();
+    updateSavedWorktreeButtons();
+    updateGitButtons();
+    if (session === worktreeSession && feedback.state === 'success' && !feedback.cancelled) afterSuccess?.();
   }
 }
 
@@ -1452,6 +1470,7 @@ commitForm.addEventListener('submit', (event) => {
   if (commitButton.disabled) return;
   const message = commitMessage.value.trim();
   const partials = partialCommitSelections();
+  const committedDiffLines = savedDiffLines;
   const selections = [...files.querySelectorAll('.commit-file:checked:not([data-line-selection])')].map(({ dataset }) => ({
     path: dataset.path,
     id: dataset.id,
@@ -1465,10 +1484,14 @@ commitForm.addEventListener('submit', (event) => {
       if (await uncheckChangedFiles()) {
         return { error: 'Se desmarcaron archivos que cambiaron. Revisa la selección antes de hacer commit.' };
       }
-      const result = await window.visorgit.commitFiles(selections, message);
+      const pendingCommit = window.visorgit.commitFiles(selections, message);
+      committing = true;
+      updateSavedWorktreeButtons();
+      const result = await pendingCommit;
       for (const partial of partials) {
         if (result.results?.some((entry) => entry.path === partial.path && !entry.error)) {
-          clearSavedDiffLines(partial.path, partial.id);
+          if (savedDiffLines === committedDiffLines) clearSavedDiffLines(partial.path, partial.id);
+          else committedDiffLines.delete(fileSelectionKey(partial.path, partial.id));
         }
       }
       return result;
@@ -2559,7 +2582,7 @@ async function revertPendingCommit(member) {
 }
 
 async function openSavedGroup(groupName) {
-  if (opening || writing) return;
+  if (opening || (writing && !committing)) return;
   prepareWorktreeOpen('Leyendo worktrees del grupo…');
   try {
     const result = await window.visorgit.openWorktreeGroup(groupName);
@@ -2584,7 +2607,7 @@ async function openSavedGroup(groupName) {
 }
 
 async function openSelectedWorktree(path) {
-  if (opening || writing) return;
+  if (opening || (writing && !committing)) return;
   prepareWorktreeOpen('Leyendo cambios…');
 
   try {
