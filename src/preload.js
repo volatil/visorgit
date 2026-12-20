@@ -29,7 +29,7 @@ contextBridge.exposeInMainWorld('visorgit', {
   readStashDiff: (selection, path) => ipcRenderer.invoke('worktree:stash-diff', selection, path),
   restoreStash: (selection) => ipcRenderer.invoke('worktree:stash-restore', selection),
   discardStash: (selection) => ipcRenderer.invoke('worktree:stash-discard', selection),
-  suggestCommit: (path) => ipcRenderer.invoke('worktree:suggest-commit', path),
+  suggestCommit: (path, fileIds) => ipcRenderer.invoke('worktree:suggest-commit', path, fileIds),
   readDiff: (path, fileId, view, fingerprintOnly = false, contextFor) => ipcRenderer.invoke('worktree:diff', path, fileId, view, fingerprintOnly, contextFor),
   readHistory: (path, offset) => ipcRenderer.invoke('history:list', path, offset),
   readCommitHistory: (path, hash, file) => ipcRenderer.invoke('history:commit', path, hash, file),

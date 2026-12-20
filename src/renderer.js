@@ -1213,7 +1213,8 @@ function updateGitButtons() {
     : 'Archivos con cambios';
   const merging = members.some(({ mergeHead }) => mergeHead);
   commitButton.disabled = busy || merging || !selected || !commitMessage.value.trim();
-  aiCommitButton.disabled = busy || generatingCommitMessage || !activeView;
+  aiCommitButton.disabled = busy || generatingCommitMessage || !activeView ||
+    !checkboxes.some((checkbox) => checkbox.checked && !checkbox.indeterminate);
   const hasPendingPush = pendingBranches().length > 0;
   pushButton.disabled = busy || merging || !hasPendingPush;
   cleanWorktree.hidden = busy || merging || total > 0 || hasPendingPush ||
@@ -1373,18 +1374,23 @@ aiCommitButton.addEventListener('click', async () => {
   }
   const member = activeView.members[0];
   if (!member) return;
+  const checkedIds = () => [...files.querySelectorAll('.commit-file:checked:not(:indeterminate)')]
+    .filter(({ dataset }) => dataset.path === member.path).map(({ dataset }) => dataset.id).sort();
+  const fileIds = checkedIds();
+  if (!fileIds.length) return;
   const session = worktreeSession;
   const revision = commitMessageRevision;
   const original = commitMessage.value;
   const stillCurrent = () => session === worktreeSession && !opening &&
     activeView?.members[0]?.branch === member.branch && activeView?.members[0]?.head === member.head &&
-    revision === commitMessageRevision && original === commitMessage.value;
+    revision === commitMessageRevision && original === commitMessage.value &&
+    JSON.stringify(fileIds) === JSON.stringify(checkedIds());
   generatingCommitMessage = true;
   updateGitButtons();
   showButtonFeedback(aiCommitButton, 'loading', 'Generando mensaje de commit…');
   let applied = false;
   try {
-    const result = await window.visorgit.suggestCommit(member.path);
+    const result = await window.visorgit.suggestCommit(member.path, fileIds);
     if (!stillCurrent()) return;
     if (result.error) throw new Error(result.error);
     commitMessage.value = result.message;

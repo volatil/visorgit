@@ -855,9 +855,14 @@ app.whenReady().then(async () => {
 
   const { suggestCommit } = require('./commit-suggestion');
   let suggestingCommit = false;
-  ipcMain.handle('worktree:suggest-commit', async (event, path) => {
+  ipcMain.handle('worktree:suggest-commit', async (event, path, fileIds) => {
     const worktree = isAppWindow(event) && activeWorktrees.get(path);
     if (!worktree || activeSelection?.type === 'group') return { error: 'Abre un repositorio individual para generar el mensaje.' };
+    if (!Array.isArray(fileIds) || !fileIds.length || fileIds.length > worktree.files.length ||
+        fileIds.some((id) => typeof id !== 'string')) {
+      return { error: 'Marca los archivos que quieres incluir en la sugerencia.' };
+    }
+    const selectedIds = new Set(fileIds);
     if (suggestingCommit) return { error: 'Ya se está generando un mensaje.' };
     const selection = activeSelection;
     suggestingCommit = true;
@@ -874,10 +879,12 @@ app.whenReady().then(async () => {
       if (!apiKey) return { error: 'Configura GEMINI_API_KEY en .env o en el entorno de Visor Git.' };
       const current = await openWorktree(path);
       if (current.error) return { error: current.error };
-      if (selection !== activeSelection || current.branch !== worktree.branch) {
+      if (selection !== activeSelection || current.branch !== worktree.branch || current.head !== worktree.head) {
         return { error: 'Cambió el repositorio o la rama. Vuelve a intentarlo.' };
       }
-      return await suggestCommit(current, readDiff, apiKey);
+      const files = current.files.filter(({ id }) => selectedIds.has(id));
+      if (files.length !== selectedIds.size) return { error: 'Los archivos seleccionados cambiaron. Revisa la selección.' };
+      return await suggestCommit({ ...current, files }, readDiff, apiKey);
     } finally {
       suggestingCommit = false;
     }
