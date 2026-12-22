@@ -592,6 +592,36 @@ app.whenReady().then(async () => {
     ]).popup({ window });
   });
 
+  async function offerConflictResolution({ repo, files, stash }) {
+    if (!files?.length) return;
+    const stashDetails = stash
+      ? `\n\nSe conservó el respaldo en git stash (${stash.slice(0, 7)}).`
+      : '';
+    const shouldOpenInCode = await showAppDialog({
+      title: stash ? 'Conflictos al restaurar los cambios' : 'Conflictos pendientes',
+      message: stash
+        ? 'Al restaurar los cambios locales se produjeron conflictos. Puedes abrir los archivos afectados para resolverlos.'
+        : 'Hay conflictos sin resolver. Abre los archivos afectados para resolverlos antes de continuar.',
+      detail: `${repo.name ? `${repo.name}\n` : ''}${repo.path}\n\n${files.join('\n')}${stashDetails}`,
+      action: 'Resolver en VS Code',
+      cancelAction: 'Cerrar',
+      confirm: true,
+    });
+    if (!shouldOpenInCode) return;
+    try {
+      await openInCode(repo.path, files, repo);
+    } catch {
+      return process.platform === 'win32'
+        ? 'No se pudo abrir VS Code. Comprueba que Visual Studio Code esté instalado en Windows.'
+        : 'No se pudo abrir VS Code. Comprueba que puedas ejecutar code desde una terminal.';
+    }
+  }
+
+  async function showConflictDialog(repo, files, stash) {
+    const error = await offerConflictResolution({ repo, files, stash });
+    if (error) await showFileError(error);
+  }
+
   async function runMergeAction(worktree, active, session, confirmation, execute) {
     if (writing || discarding || fetching || session !== latestOpen || activeSelection !== active) return;
     writing = true;
@@ -605,6 +635,10 @@ app.whenReady().then(async () => {
       if (result.changed) {
         window.webContents.send('worktree:changed');
         window.webContents.send('worktree:branches-changed');
+      }
+      if (!worktree.mergeHead && result.worktree?.mergeHead) {
+        const files = result.worktree.files.filter(file => file.conflict).map(file => file.path);
+        await showConflictDialog(worktree, files);
       }
       if (result.error) await showFileError(result.error);
     } catch {
@@ -729,6 +763,7 @@ app.whenReady().then(async () => {
       if (result.error) return { error: result.error, branchChanged: result.branchChanged, worktreeUpdated };
       activeWorktrees.set(selection.path, { ...result, name: worktree.name ?? null });
       const { path, branch, warning, conflicts, stash } = result;
+      if (conflicts?.length) await showConflictDialog(worktree, conflicts, stash);
       return { path, branch, warning, conflicts, stash };
     } finally {
       writing = false;
@@ -814,6 +849,7 @@ app.whenReady().then(async () => {
         activeWorktrees.set(selection.path, { ...result.repo, name: worktree.name ?? null });
       }
       const { conflicts, warning, error } = result;
+      if (conflicts?.length) await showConflictDialog(worktree, conflicts, result.stash);
       return { conflicts, warning, error };
     } finally {
       writing = false;
@@ -943,29 +979,7 @@ app.whenReady().then(async () => {
           cancelAction: 'Cerrar',
           confirm: true,
         }),
-        onConflicts: async ({ repo, files, stash }) => {
-          const stashDetails = stash
-            ? `\n\nSe conservó el respaldo en git stash (${stash.slice(0, 7)}).`
-            : '';
-          const shouldOpenInCode = await showAppDialog({
-            title: stash ? 'Conflictos al restaurar los cambios' : 'Conflictos pendientes',
-            message: stash
-              ? 'El pull se completó, pero algunos cambios locales entraron en conflicto al restaurarlos. Puedes abrir los archivos afectados para resolverlos.'
-              : 'Hay conflictos sin resolver. Abre los archivos afectados para resolverlos antes de continuar.',
-            detail: `${repo.name ? `${repo.name}\n` : ''}${repo.path}\n\n${files.join('\n')}${stashDetails}`,
-            action: 'Resolver en VS Code',
-            cancelAction: 'Cerrar',
-            confirm: true,
-          });
-          if (!shouldOpenInCode) return;
-          try {
-            await openInCode(repo.path, files);
-          } catch {
-            return process.platform === 'win32'
-              ? 'No se pudo abrir VS Code. Comprueba que Visual Studio Code esté instalado en Windows.'
-              : 'No se pudo abrir VS Code. Comprueba que el comando code esté disponible en el PATH.';
-          }
-        },
+        onConflicts: offerConflictResolution,
       }), { allowBrowsing: true });
     }
     if (fetching) return fetching.selection === activeSelection ? fetching.result : { skipped: true };

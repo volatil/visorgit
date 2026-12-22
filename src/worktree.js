@@ -78,29 +78,88 @@ function absoluteFilePath(worktreePath, relativePath) {
   return `${worktreePath.replace(/\/+$/, '')}/${relativePath}`;
 }
 
-async function openInCode(path, conflictingFiles = []) {
+const mergeDirectories = new Set();
+process.once('exit', () => {
+  for (const dir of mergeDirectories) {
+    try { require('node:fs').rmSync(dir, { recursive: true, force: true }); } catch {}
+  }
+});
+
+async function prepareCodeMerge(repo, file, result) {
+  const info = await lstat(result).catch(() => null);
+  if (!info?.isFile()) return;
+  const entries = await git(repo, ['ls-files', '-u', '-z', '--', file]);
+  const stages = new Map();
+  for (const entry of entries.toString().split('\0')) {
+    const match = /^100(?:644|755) ([a-f0-9]+) ([123])\t/.exec(entry);
+    if (match && entry.slice(match[0].length) === file) stages.set(match[2], match[1]);
+  }
+  if (stages.size !== 3) return;
+  const versions = await Promise.all(['2', '3', '1'].map(stage =>
+    git(repo, ['cat-file', 'blob', stages.get(stage)])));
+  if (versions.some(data => data.includes(0))) return;
+  const dir = await mkdtemp(join(tmpdir(), 'visorgit-merge-'));
+  try {
+    const inputs = ['actual', 'entrante', 'base'].map(label =>
+      join(dir, label + '-' + posix.basename(file)));
+    for (const [index, input] of inputs.entries()) {
+      await writeFile(input, versions[index], { mode: 0o600 });
+    }
+    mergeDirectories.add(dir);
+    return { dir, args: ['--reuse-window', '--merge', ...inputs, result] };
+  } catch (error) {
+    await rm(dir, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+async function openInCode(path, conflictingFiles = [], repo) {
+  const target = await desktopPath(path);
+  const info = await stat(target);
+  const files = [];
+  const merges = [];
+  if (info.isDirectory()) {
+    for (const file of conflictingFiles) {
+      const result = join(target, file);
+      const merge = repo && await prepareCodeMerge(repo, file, result).catch(() => null);
+      if (merge) merges.push(merge);
+      else files.push(result);
+    }
+  }
+  try {
+    await launchCode(files.length || merges.length || isWindows ? ['--reuse-window', target, ...files] : [target]);
+    for (const merge of merges) await launchCode(merge.args);
+  } finally {
+    // VS Code reads the inputs asynchronously after the launcher exits.
+    for (const { dir } of merges) {
+      setTimeout(() => {
+        rm(dir, { recursive: true, force: true }).then(() => mergeDirectories.delete(dir)).catch(() => {});
+      }, 3600000).unref();
+    }
+  }
+}
+
+async function launchCode(args) {
   if (!isWindows) {
-    const info = await stat(path);
-    await run('code', [path], gitOptions);
-    if (info.isDirectory()) {
-      for (const file of conflictingFiles) {
-        await run('code', ['--reuse-window', absoluteFilePath(path, file)], gitOptions);
-      }
+    const env = { ...process.env };
+    delete env.ELECTRON_RUN_AS_NODE;
+    const options = { ...gitOptions, env };
+    try {
+      await run('code', args, options);
+    } catch (error) {
+      const snapCli = '/snap/code/current/usr/share/code/bin/code';
+      if (error.code !== 'ENOENT' && !error.stderr?.includes('snap-confine')) throw error;
+      if (!await stat(snapCli).catch(() => null)) throw error;
+      await run(snapCli, args, options);
     }
     return;
   }
 
-  const windowsPath = (location) => mountedWindowsPath(location)
-    || `\\\\wsl.localhost\\${distribution}${location.replace(/\//g, '\\')}`;
-  const target = windowsPath(path);
-  const info = await stat(target);
-  const files = info.isDirectory()
-    ? conflictingFiles.map((file) => windowsPath(absoluteFilePath(path, file))) : [];
   const executable = await findWindowsCode();
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
   await new Promise((resolve, reject) => {
-    const child = spawn(executable, ['--reuse-window', target, ...files], {
+    const child = spawn(executable, args, {
       detached: true,
       stdio: 'ignore',
       env,
@@ -686,15 +745,15 @@ async function restoreWorktreeStash(repo, hash) {
 async function fetchAndPullWorktree(repo, { confirmStash, onConflicts } = {}) {
   const fetched = await fetchWorktree(repo);
   if (fetched.error) return fetched;
-  if (fetched.mergeHead) return { error: 'Finaliza o aborta el merge antes de hacer pull.' };
-  if (!fetched.branch) return { error: 'Fetch completado. Selecciona una rama local para hacer pull desde origin.' };
-  if (fetched.branch !== repo.branch || fetched.head !== repo.head) {
-    return { error: 'Fetch completado. La rama o sus commits cambiaron. Vuelve a intentar el pull.' };
-  }
   const existingConflicts = fetched.files.filter(({ conflict }) => conflict).map(({ path }) => path);
   if (existingConflicts.length) {
     const openError = await onConflicts?.({ repo: fetched, files: existingConflicts });
     return { error: `Resuelve los conflictos existentes antes de hacer pull.${openError ? ` ${openError}` : ''}` };
+  }
+  if (fetched.mergeHead) return { error: 'Finaliza o aborta el merge antes de hacer pull.' };
+  if (!fetched.branch) return { error: 'Fetch completado. Selecciona una rama local para hacer pull desde origin.' };
+  if (fetched.branch !== repo.branch || fetched.head !== repo.head) {
+    return { error: 'Fetch completado. La rama o sus commits cambiaron. Vuelve a intentar el pull.' };
   }
 
   const pulled = await pullWorktree(fetched);
