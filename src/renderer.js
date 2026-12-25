@@ -41,7 +41,8 @@ const fileSearch = document.querySelector('#file-search');
 const fileSearchEmpty = document.querySelector('#file-search-empty');
 const fileFilters = document.querySelector('#file-filters');
 const fileFilterToggle = document.querySelector('#file-filter-toggle');
-const fileFilterOptions = [...fileFilters.querySelectorAll('input')];
+const statusOptions = [...fileFilters.querySelectorAll('input')];
+const fileExtensions = document.querySelector('#file-extensions');
 const clearFileFilters = document.querySelector('#clear-file-filters');
 const visibleFileRows = '.file-row:not([hidden])';
 const commitForm = document.querySelector('#commit-form');
@@ -1040,6 +1041,9 @@ function renderFile(file, worktreePath, worktreeLabel = '', showWorktreeContext 
       ? 'added'
       : 'modified';
   row.dataset.status = statusKind;
+  const name = file.path.split('/').pop();
+  const dot = name.lastIndexOf('.');
+  row.dataset.extension = dot > 0 && dot < name.length - 1 ? name.slice(dot).toLowerCase() : '';
   const statusIcon = document.createElement('span');
   statusIcon.className = `file-status-icon ${statusKind}`;
   statusIcon.setAttribute('role', 'img');
@@ -1110,28 +1114,59 @@ function reconcileRangeSelection() {
 function resetFileFilters() {
   fileFilters.hidePopover();
   fileSearch.value = '';
-  for (const option of fileFilterOptions) option.checked = false;
+  for (const option of fileFilters.querySelectorAll('input')) option.checked = false;
+}
+
+function updateExtensionOptions(counts) {
+  const options = [...fileExtensions.querySelectorAll('input')];
+  const extensions = [...counts.keys()].sort();
+  if (options.length !== extensions.length || options.some((option, i) => option.value !== extensions[i])) {
+    const existing = new Map(options.map(option => [option.value, option.parentElement]));
+    fileExtensions.replaceChildren(...extensions.map(extension => {
+      if (existing.has(extension)) return existing.get(extension);
+      const label = document.createElement('label');
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.value = extension;
+      const name = document.createElement('bdi');
+      name.textContent = extension || 'Sin extensión';
+      name.title = name.textContent;
+      label.append(input, name, document.createElement('span'));
+      return label;
+    }));
+  }
+  for (const label of fileExtensions.children) {
+    label.lastElementChild.textContent = `(${counts.get(label.firstElementChild.value)})`;
+  }
 }
 
 function filterModifiedFiles() {
   const query = fileSearch.value.trim().toLowerCase();
-  const selected = new Set(fileFilterOptions.filter(option => option.checked).map(option => option.value));
+  const selected = new Set(statusOptions.filter(option => option.checked).map(option => option.value));
+  const extensions = new Set([...fileExtensions.querySelectorAll(':checked')].map(option => option.value));
+  const extensionCounts = new Map([...extensions].map(extension => [extension, 0]));
   const counts = { added: 0, modified: 0, deleted: 0 };
   const rows = files.querySelectorAll('.file-row');
   let matches = 0;
   for (const row of rows) {
-    const { status } = row.dataset;
+    const { status, extension } = row.dataset;
     const matchesText = row.querySelector('.file-path').textContent.toLowerCase().includes(query);
-    if (matchesText) counts[status] += 1;
-    row.hidden = !matchesText || (selected.size > 0 && !selected.has(status));
+    const matchesStatus = !selected.size || selected.has(status);
+    const matchesExtension = !extensions.size || extensions.has(extension);
+    if (matchesText && matchesExtension) counts[status] += 1;
+    const count = extensionCounts.get(extension) ?? 0;
+    extensionCounts.set(extension, count + Number(matchesText && matchesStatus));
+    row.hidden = !matchesText || !matchesStatus || !matchesExtension;
     if (!row.hidden) matches += 1;
   }
-  for (const option of fileFilterOptions) {
+  updateExtensionOptions(extensionCounts);
+  for (const option of statusOptions) {
     option.nextElementSibling.textContent = `(${counts[option.value]})`;
   }
-  clearFileFilters.hidden = !selected.size;
-  fileFilterToggle.classList.toggle('active', selected.size > 0);
-  const filtering = Boolean(query || selected.size);
+  const active = selected.size > 0 || extensions.size > 0;
+  clearFileFilters.hidden = !active;
+  fileFilterToggle.classList.toggle('active', active);
+  const filtering = Boolean(query || active);
   fileSearchRow.hidden = !rows.length && !filtering;
   if (fileSearchRow.hidden) fileFilters.hidePopover();
   fileSearchEmpty.hidden = !filtering || matches > 0;
