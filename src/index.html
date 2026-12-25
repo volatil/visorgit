@@ -327,6 +327,21 @@
       <div id="changes-view" class="changes-view" role="tabpanel" aria-labelledby="changes-tab">
       <div id="file-search-row" class="file-search-row" hidden>
         <input id="file-search" type="search" placeholder="Buscar archivos modificados…" aria-label="Buscar archivos modificados" aria-controls="files" spellcheck="false">
+        <button id="file-filter-toggle" type="button" popovertarget="file-filters" aria-label="Filtrar por estado" title="Filtrar por estado">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 4h18l-7 8v6l-4 2v-8z"/>
+          </svg>
+        </button>
+        <div id="file-filters" popover role="group" aria-labelledby="file-filters-title">
+          <div class="file-filters-heading">
+            <strong id="file-filters-title">Filtros</strong>
+            <button type="button" popovertarget="file-filters" popovertargetaction="hide" aria-label="Cerrar filtros">×</button>
+          </div>
+          <label><input type="checkbox" value="added">Nuevos <span>(0)</span></label>
+          <label><input type="checkbox" value="modified">Modificados <span>(0)</span></label>
+          <label><input type="checkbox" value="deleted">Eliminados <span>(0)</span></label>
+          <button type="button" id="clear-file-filters" hidden>Limpiar filtros</button>
+        </div>
       </div>
       <header class="changes-header">
         <p id="changes-group" class="changes-group" hidden></p>

@@ -39,6 +39,10 @@ const files = document.querySelector('#files');
 const fileSearchRow = document.querySelector('#file-search-row');
 const fileSearch = document.querySelector('#file-search');
 const fileSearchEmpty = document.querySelector('#file-search-empty');
+const fileFilters = document.querySelector('#file-filters');
+const fileFilterToggle = document.querySelector('#file-filter-toggle');
+const fileFilterOptions = [...fileFilters.querySelectorAll('input')];
+const clearFileFilters = document.querySelector('#clear-file-filters');
 const visibleFileRows = '.file-row:not([hidden])';
 const commitForm = document.querySelector('#commit-form');
 const commitMessage = document.querySelector('#commit-message');
@@ -829,7 +833,7 @@ function resetWorktreeView() {
   branchPicker.hidden = true;
   branch.title = '';
   files.replaceChildren();
-  fileSearch.value = '';
+  resetFileFilters();
   filterModifiedFiles();
   pendingCommits.replaceChildren();
   pendingCommits.hidden = true;
@@ -1035,6 +1039,7 @@ function renderFile(file, worktreePath, worktreeLabel = '', showWorktreeContext 
     : file.untracked || file.indexStatus === 'A' || file.worktreeStatus === 'A'
       ? 'added'
       : 'modified';
+  row.dataset.status = statusKind;
   const statusIcon = document.createElement('span');
   statusIcon.className = `file-status-icon ${statusKind}`;
   statusIcon.setAttribute('role', 'img');
@@ -1102,16 +1107,34 @@ function reconcileRangeSelection() {
   updateRangeSelectionStyles();
 }
 
+function resetFileFilters() {
+  fileFilters.hidePopover();
+  fileSearch.value = '';
+  for (const option of fileFilterOptions) option.checked = false;
+}
+
 function filterModifiedFiles() {
   const query = fileSearch.value.trim().toLowerCase();
+  const selected = new Set(fileFilterOptions.filter(option => option.checked).map(option => option.value));
+  const counts = { added: 0, modified: 0, deleted: 0 };
   const rows = files.querySelectorAll('.file-row');
   let matches = 0;
   for (const row of rows) {
-    row.hidden = !row.querySelector('.file-path').textContent.toLowerCase().includes(query);
+    const { status } = row.dataset;
+    const matchesText = row.querySelector('.file-path').textContent.toLowerCase().includes(query);
+    if (matchesText) counts[status] += 1;
+    row.hidden = !matchesText || (selected.size > 0 && !selected.has(status));
     if (!row.hidden) matches += 1;
   }
-  fileSearchRow.hidden = !rows.length && !query;
-  fileSearchEmpty.hidden = !query || matches > 0;
+  for (const option of fileFilterOptions) {
+    option.nextElementSibling.textContent = `(${counts[option.value]})`;
+  }
+  clearFileFilters.hidden = !selected.size;
+  fileFilterToggle.classList.toggle('active', selected.size > 0);
+  const filtering = Boolean(query || selected.size);
+  fileSearchRow.hidden = !rows.length && !filtering;
+  if (fileSearchRow.hidden) fileFilters.hidePopover();
+  fileSearchEmpty.hidden = !filtering || matches > 0;
   reconcileRangeSelection();
 }
 
@@ -1350,10 +1373,17 @@ document.addEventListener('keydown', (event) => {
     },
   });
 });
-fileSearch.addEventListener('input', () => {
+function applyFileFilters() {
   filterModifiedFiles();
   files.scrollTop = 0;
   updateGitButtons();
+}
+fileSearch.addEventListener('input', applyFileFilters);
+fileFilters.addEventListener('change', applyFileFilters);
+clearFileFilters.addEventListener('click', () => {
+  resetFileFilters();
+  applyFileFilters();
+  fileSearch.focus();
 });
 selectAllFiles.addEventListener('change', () => {
   const checkboxes = files.querySelectorAll(`${visibleFileRows} .commit-file:enabled`);
