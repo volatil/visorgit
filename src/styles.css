@@ -429,6 +429,26 @@ select {
   background: var(--raised);
 }
 .settings-content { padding: 20px; }
+.settings-zoom {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  margin-bottom: 22px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.settings-zoom label { margin: 0; color: var(--text); font-size: 15px; }
+.settings-zoom output { color: var(--focus); font: 14px var(--mono); }
+.settings-zoom output, .settings-zoom span:last-child { text-align: right; }
+.settings-zoom input {
+  grid-column: 1 / -1;
+  min-height: 26px;
+  padding: 0;
+  margin: 3px 0;
+  accent-color: var(--focus);
+  touch-action: none;
+  cursor: pointer;
+}
 .settings-content h3 { margin: 0 0 12px; }
 .settings-option input[type="checkbox"] {
   flex: none;
@@ -439,6 +459,13 @@ select {
   margin: 0;
 }
 .rename-actions.settings-footer { margin: 0; padding: 14px 18px; border-top: 1px solid var(--border); }
+@media (max-height: 460px) {
+  .settings-dialog form { display: flex; flex-direction: column; max-height: calc(100dvh - 36px); }
+  .settings-header, .rename-actions.settings-footer { padding: 4px 10px; }
+  .settings-body { min-height: 0; overflow: auto; }
+  .settings-content { padding: 8px; }
+  .settings-zoom { margin-bottom: 8px; }
+}
 .rename-path, .rename-hint { margin: 9px 0 0; color: var(--muted); font: 12px/1.5 var(--mono); overflow-wrap: anywhere; }
 .rename-hint { font: 12px/1.5 'Segoe UI', sans-serif; }
 .rename-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }

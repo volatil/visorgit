@@ -27,6 +27,7 @@ const { dirname, join, posix, resolve } = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { parseEnv } = require('node:util');
 const { createAvatarLoader } = require('./github-avatar');
+const { readZoomPercent, isZoomPercent } = require('./zoom');
 const { createCloneService } = require('./clone-repositories');
 const { readGithubRepo, trashWslWorktree, mergeWorktreeBranch, resolveWorktreeMerge, prepareBranchDeletion } = require('./worktree');
 const { openWorktree, readBranches, renameWorktreeBranch, deleteWorktreeBranch, switchWorktreeBranch, createWorktreeBranch, readBranchChangeStashFiles, readBranchChangeStashDiff, restoreBranchChangeStash, discardBranchChangeStash, readDiff, readHistory, readCommitHistory, readHistoryCommitInfo, readGithubHttpsCredential, canDiscard, discardChanges, commitFiles, commitLines, fetchBranch, fetchAndPullWorktree, pushBranch, revertPendingCommit, revertHistoryCommit, absoluteFilePath, openInCode, desktopPath } = require('./worktree');
@@ -60,8 +61,6 @@ app.whenReady().then(async () => {
   nativeTheme.themeSource = 'dark';
   const minWidth = 560;
   const minHeight = 410;
-  const minZoomLevel = -2;
-  const maxZoomLevel = 3;
   const userData = app.getPath('userData');
   const windowStatePath = join(userData, 'window-state.json');
   const windowState = await readFile(windowStatePath, 'utf8').then(JSON.parse).catch(() => null);
@@ -90,9 +89,7 @@ app.whenReady().then(async () => {
       height: Math.min(savedHeight, Math.max(minHeight, workArea.height)),
     };
   }
-  const savedZoomLevel = windowState?.zoomLevel;
-  let zoomLevel = Number.isInteger(savedZoomLevel) &&
-    savedZoomLevel >= minZoomLevel && savedZoomLevel <= maxZoomLevel ? savedZoomLevel : 0;
+  let zoomPercent = readZoomPercent(windowState);
   const window = new BrowserWindow({
     ...initialBounds,
     minWidth,
@@ -112,7 +109,7 @@ app.whenReady().then(async () => {
   window.on('maximize', () => { maximized = true; });
   window.on('unmaximize', () => { if (!window.isMinimized()) maximized = false; });
   window.once('ready-to-show', () => {
-    window.webContents.setZoomLevel(zoomLevel);
+    window.webContents.setZoomFactor(zoomPercent / 100);
     if (maximized) window.maximize();
     window.show();
     readyWindow = window;
@@ -123,7 +120,7 @@ app.whenReady().then(async () => {
     const display = screen.getDisplayMatching(window.getBounds());
     try {
       mkdirSync(userData, { recursive: true });
-      writeFileSync(windowStatePath, JSON.stringify({ ...bounds, displayId: display.id, maximized, zoomLevel }));
+      writeFileSync(windowStatePath, JSON.stringify({ ...bounds, displayId: display.id, maximized, zoomPercent }));
     } catch (error) {
       console.error('No se pudo guardar el estado de la ventana.', error);
     }
@@ -138,25 +135,11 @@ app.whenReady().then(async () => {
       event.senderFrame === window.webContents.mainFrame && event.senderFrame?.url === page;
   }
 
-  ipcMain.on('app:adjust-zoom', (event, action) => {
-    if (!isAppWindow(event)) return;
-    let nextZoomLevel;
-    switch (action) {
-      case 'in':
-        nextZoomLevel = Math.min(zoomLevel + 1, maxZoomLevel);
-        break;
-      case 'out':
-        nextZoomLevel = Math.max(zoomLevel - 1, minZoomLevel);
-        break;
-      case 'reset':
-        nextZoomLevel = 0;
-        break;
-      default:
-        return;
-    }
-    if (nextZoomLevel === zoomLevel) return;
-    window.webContents.setZoomLevel(nextZoomLevel);
-    zoomLevel = nextZoomLevel;
+  ipcMain.handle('app:get-zoom', (event) => isAppWindow(event) ? zoomPercent : 100);
+  ipcMain.on('app:set-zoom', (event, percent, preview) => {
+    if (!isAppWindow(event) || !isZoomPercent(percent)) return;
+    window.webContents.setZoomFactor(percent / 100);
+    if (!preview) zoomPercent = percent;
   });
 
   let nextDialogId = 0;

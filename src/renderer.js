@@ -88,6 +88,59 @@ const savedRepoOptions = document.querySelector('#saved-repo-options');
 const savedRepoEmpty = document.querySelector('#saved-repo-empty');
 const workspace = document.querySelector('.workspace');
 const settingsDialog = document.querySelector('#settings-dialog');
+const zoom = document.querySelector('#zoom');
+const zoomValue = document.querySelector('#zoom-value');
+let confirmedZoom = 100;
+function displayZoom(percent) {
+  zoom.valueAsNumber = percent;
+  zoomValue.value = `${percent} %`;
+  zoom.setAttribute('aria-valuetext', zoomValue.value);
+}
+window.visorgit.getZoom().then((percent) => {
+  confirmedZoom = percent;
+  displayZoom(percent);
+});
+function applyZoom() {
+  const percent = zoom.valueAsNumber;
+  displayZoom(percent);
+  if (!settingsDialog.open) confirmedZoom = percent;
+  window.visorgit.setZoom(percent, settingsDialog.open);
+}
+zoom.addEventListener('input', applyZoom);
+// Keep the original track in screen coordinates while the dialog scales.
+let zoomDrag;
+function dragZoom(event) {
+  if (!zoom.hasPointerCapture(event.pointerId) || !zoomDrag) return;
+  const fraction = (event.screenX - zoomDrag.left) / zoomDrag.width;
+  const previous = zoom.valueAsNumber;
+  zoom.valueAsNumber = Number(zoom.min) + fraction * (zoom.max - zoom.min);
+  if (zoom.valueAsNumber !== previous) applyZoom();
+}
+zoom.addEventListener('pointerdown', (event) => {
+  if (event.button !== 0 || !event.isPrimary) return;
+  event.preventDefault();
+  zoom.focus();
+  const rect = zoom.getBoundingClientRect();
+  const scale = zoom.valueAsNumber / 100;
+  zoomDrag = {
+    left: event.screenX - (event.clientX - rect.left) * scale,
+    width: rect.width * scale,
+  };
+  zoom.setPointerCapture(event.pointerId);
+  dragZoom(event);
+});
+zoom.addEventListener('pointermove', dragZoom);
+zoom.addEventListener('lostpointercapture', () => { zoomDrag = null; });
+function adjustZoom(action) {
+  if (action === 'in') zoom.stepUp();
+  if (action === 'out') zoom.stepDown();
+  if (action === 'reset') zoom.valueAsNumber = 100;
+  applyZoom();
+}
+settingsDialog.addEventListener('close', () => {
+  displayZoom(confirmedZoom);
+  window.visorgit.setZoom(confirmedZoom, false);
+});
 const wrapDiffLines = document.querySelector('#wrap-diff-lines');
 const wrapDiffPreference = 'visorgit-wrap-diff-lines';
 wrapDiffLines.checked = localStorage.getItem(wrapDiffPreference) !== 'false';
@@ -116,6 +169,7 @@ for (const button of settingsSections) {
 document.querySelector('#open-settings').addEventListener('click', () => openSettings('appearance'));
 settingsDialog.querySelector('form').addEventListener('submit', (event) => {
   if (event.submitter?.value !== 'save') return;
+  confirmedZoom = zoom.valueAsNumber;
   applyDiffWrapping();
   localStorage.setItem(wrapDiffPreference, String(wrapDiffLines.checked));
 });
@@ -1379,7 +1433,7 @@ files.addEventListener('keydown', (event) => {
 });
 document.addEventListener('keydown', (event) => {
   keyboardShortcuts.handleKeyboardShortcut(event, {
-    onAdjustZoom: window.visorgit.adjustZoom,
+    onAdjustZoom: adjustZoom,
     dialogOpen: Boolean(document.querySelector('dialog[open]')),
     commitEnabled: !changesView.hidden && !commitButton.disabled,
     pushEnabled: !changesView.hidden && !pushButton.disabled,

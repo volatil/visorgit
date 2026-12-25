@@ -172,7 +172,13 @@
           <button type="button" data-settings-section="appearance" aria-controls="settings-appearance" aria-current="true">Apariencia</button>
           <button type="button" data-settings-section="shortcuts" aria-controls="settings-shortcuts">Atajos de teclado</button>
         </aside>
-        <section id="settings-appearance" class="settings-content" aria-labelledby="settings-diff-title">
+        <section id="settings-appearance" class="settings-content" aria-label="Apariencia">
+          <div class="settings-zoom">
+            <label for="zoom">Zoom</label>
+            <output id="zoom-value" for="zoom">100 %</output>
+            <input id="zoom" type="range" min="50" max="150" step="5" value="100">
+            <span>50 %</span><span>150 %</span>
+          </div>
           <h3 id="settings-diff-title">Visor de cambios</h3>
           <label class="settings-option">
             <input id="wrap-diff-lines" type="checkbox" checked autofocus>
