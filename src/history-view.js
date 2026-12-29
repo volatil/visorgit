@@ -20,7 +20,6 @@ const historyFileName = document.querySelector('#history-file-name');
 const historyDiffStatus = document.querySelector('#history-diff-status');
 const historyDiffContent = document.querySelector('#history-diff-content');
 const historyDiffLines = document.querySelector('#history-diff-lines');
-const historyDate = new Intl.DateTimeFormat('es', { dateStyle: 'medium' });
 const historyDateTime = new Intl.DateTimeFormat('es', {
   dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23',
 });
@@ -218,7 +217,7 @@ async function loadHistoryPage() {
 }
 
 function commitMetadata({ author, date }) {
-  const formattedDate = Number.isFinite(Date.parse(date)) ? historyDate.format(new Date(date)) : '';
+  const formattedDate = Number.isFinite(Date.parse(date)) ? historyDateTime.format(new Date(date)) : '';
   return [author, formattedDate].filter(Boolean).join(' · ');
 }
 
