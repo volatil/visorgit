@@ -1652,17 +1652,19 @@ async function pushSelectedBranches(selections) {
   for (const key of keys) pushing.add(key);
   updateGitButtons();
   let feedback;
-  let notification = 'Error al realizar el push.';
+  let sent = 0;
   try {
     const result = await window.visorgit.pushBranches(selections);
     feedback = operationResult(result, ({ branch }) => `Push completado en ${branch}.`);
-    const sent = result.results?.filter(({ error }) => !error).length;
-    if (sent === selections.length) notification = 'Push completado correctamente.';
-    else if (sent) notification = `Push parcial. Ramas enviadas: ${sent} de ${selections.length}.`;
+    sent = result.results?.filter(({ error }) => !error).length ?? 0;
   } catch {
     feedback = { state: 'error', message: 'No se pudo confirmar el resultado del push. Revisa el estado de Git.' };
   } finally {
-    window.visorgit.notify(notification);
+    if (feedback.state === 'error') {
+      window.visorgit.notify(sent
+        ? `Push parcial. Ramas enviadas: ${sent} de ${selections.length}.`
+        : 'Error al realizar el push.');
+    }
     if (opening) refreshAfterOpen = true;
     else if (visible()) await refreshWorktree();
     for (const key of keys) pushing.delete(key);
