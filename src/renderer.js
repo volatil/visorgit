@@ -1527,8 +1527,10 @@ aiCommitButton.addEventListener('click', async () => {
     if (result.error) throw new Error(result.error);
     commitMessage.value = result.message;
     applied = true;
+    window.visorgit.notify('Sugerencia de commit lista.');
   } catch (error) {
     if (stillCurrent()) {
+      window.visorgit.notify('Error al generar la sugerencia de commit.');
       showWorktreeError(error.message || 'No se pudo generar el mensaje de commit.');
     }
   } finally {
@@ -1650,12 +1652,17 @@ async function pushSelectedBranches(selections) {
   for (const key of keys) pushing.add(key);
   updateGitButtons();
   let feedback;
+  let notification = 'Error al realizar el push.';
   try {
     const result = await window.visorgit.pushBranches(selections);
     feedback = operationResult(result, ({ branch }) => `Push completado en ${branch}.`);
+    const sent = result.results?.filter(({ error }) => !error).length;
+    if (sent === selections.length) notification = 'Push completado correctamente.';
+    else if (sent) notification = `Push parcial. Ramas enviadas: ${sent} de ${selections.length}.`;
   } catch {
     feedback = { state: 'error', message: 'No se pudo confirmar el resultado del push. Revisa el estado de Git.' };
   } finally {
+    window.visorgit.notify(notification);
     if (opening) refreshAfterOpen = true;
     else if (visible()) await refreshWorktree();
     for (const key of keys) pushing.delete(key);

@@ -20,6 +20,8 @@ function activateMainWindow() {
 }
 
 app.on('second-instance', activateMainWindow);
+const appId = 'VisorGit.Desktop';
+if (process.platform === 'win32') app.setAppUserModelId(appId);
 
 const { mkdirSync, writeFileSync } = require('node:fs');
 const { lstat, readFile, realpath, stat } = require('node:fs/promises');
@@ -90,13 +92,14 @@ app.whenReady().then(async () => {
     };
   }
   let zoomPercent = readZoomPercent(windowState);
+  const icon = join(__dirname, 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
   const window = new BrowserWindow({
     ...initialBounds,
     minWidth,
     minHeight,
     show: false,
     backgroundColor: '#11161d',
-    icon: join(__dirname, 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
+    icon,
     webPreferences: {
       preload: join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -104,6 +107,15 @@ app.whenReady().then(async () => {
       nodeIntegration: false,
     },
   });
+
+  if (process.platform === 'win32') {
+    window.setAppDetails({
+      appId,
+      appIconPath: icon,
+      relaunchDisplayName: 'Visor Git',
+      relaunchCommand: app.isPackaged ? `"${process.execPath}"` : `"${process.execPath}" "${app.getAppPath()}"`,
+    });
+  }
 
   let maximized = windowState?.maximized === true;
   window.on('maximize', () => { maximized = true; });
@@ -136,6 +148,11 @@ app.whenReady().then(async () => {
   }
 
   ipcMain.handle('app:get-zoom', (event) => isAppWindow(event) ? zoomPercent : 100);
+  ipcMain.on('app:notify', (event, body) => {
+    if (!isAppWindow(event) || typeof body !== 'string') return;
+    if (window.isFocused() && !window.isMinimized()) return;
+    require('./notify')(body);
+  });
   ipcMain.on('app:set-zoom', (event, percent, preview) => {
     if (!isAppWindow(event) || !isZoomPercent(percent)) return;
     window.webContents.setZoomFactor(percent / 100);

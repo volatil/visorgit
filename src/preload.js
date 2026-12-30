@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('visorgit', {
   getZoom: () => ipcRenderer.invoke('app:get-zoom'),
+  notify: (body) => ipcRenderer.send('app:notify', body),
   setZoom: (percent, preview) => ipcRenderer.send('app:set-zoom', percent, preview),
   onAppDialog: (show) => { ipcRenderer.on('app:dialog', (_event, options) => show(options)); },
   answerAppDialog: (id, accepted) => ipcRenderer.send('app:dialog-response', id, accepted),
