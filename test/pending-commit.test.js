@@ -198,6 +198,24 @@ test('quita el aviso al hacer push y rechaza después una reversión obsoleta', 
   assert.equal(await git(repo.local, ['rev-parse', 'HEAD']), headAfterPush);
 });
 
+test('publica solo el commit seleccionado y conserva el siguiente para otro push', async (t) => {
+  const repo = await fixture(t);
+  if (!repo) return;
+  await git(repo.local, ['switch', '-c', 'nueva']);
+  const first = await commitTarget(repo.local, 'A', 'primero\n');
+  const second = await commitTarget(repo.local, 'B', 'segundo\n');
+  const remote = join(repo.root, 'remoto.git');
+
+  assert.deepEqual(await pushBranch(first), { branch: 'nueva' });
+  assert.equal(await git(remote, ['rev-parse', 'nueva']), first.head);
+  assert.equal(await git(repo.local, ['rev-parse', '@{upstream}']), first.head);
+  const pending = await openWorktree(repo.local);
+  assert.equal(pending.push.ahead, 1);
+  assert.equal(pending.push.pendingCommit.hash, second.head);
+  assert.deepEqual(await pushBranch(pending), { branch: 'nueva' });
+  assert.equal(await git(remote, ['rev-parse', 'nueva']), second.head);
+});
+
 test('fetch detecta commits remotos nuevos y bloquea el push de una rama atrasada', async (t) => {
   const repo = await fixture(t);
   if (!repo) return;

@@ -1889,20 +1889,29 @@ async function commitFiles(worktree, fileIds, message, confirmedConflictIds = []
 async function pushBranch(worktree) {
   const current = await readWorktree(worktree);
   if (current.error) return { error: current.error };
-  if (current.mergeHead) return { error: 'Finaliza o aborta el merge antes de hacer push.' };
-  function matchesTarget({ push, branch, head }) {
-    return push && branch === worktree.branch && head === worktree.head && push.key === worktree.push?.key;
+  const { branch, head } = worktree;
+  if (current.branch === branch && current.mergeHead) return { error: 'Finaliza o aborta el merge antes de hacer push.' };
+  // A commit or checkout during the fetch must not change what was selected.
+  async function selectedPush(state) {
+    if (state.branch === branch && state.head === head) return state.push;
+    try {
+      await git(worktree, ['merge-base', '--is-ancestor', head, `refs/heads/${branch}`]);
+      return await readPushState(worktree, { branch, head });
+    } catch {
+      return null;
+    }
   }
-  if (!matchesTarget(current)) {
+  const initial = await selectedPush(current);
+  if (!initial || initial.key !== worktree.push?.key) {
     return { error: 'La rama, sus commits o el destino del push cambiaron. Revisa la selección y vuelve a intentarlo.' };
   }
 
-  const refreshed = await fetchBranch(current);
+  const refreshed = await fetchBranch({ ...worktree, push: initial });
   if (refreshed.error) return { error: `Push detenido. ${refreshed.error}` };
-  if (!matchesTarget(refreshed)) {
+  const push = await selectedPush(refreshed);
+  if (!push || push.key !== initial.key) {
     return { error: 'La rama o el destino cambió durante el fetch. Revisa la selección y vuelve a intentarlo.' };
   }
-  const { push, branch } = refreshed;
   if (push.behind > 0) {
     const incoming = push.behind === 1 ? '1 commit remoto pendiente' : `${push.behind} commits remotos pendientes`;
     return { error: `Push detenido. Hay ${incoming}. Haz pull en ${branch} antes de pushear.` };
@@ -1911,9 +1920,17 @@ async function pushBranch(worktree) {
 
   try {
     await git(refreshed, [
-      'push', '--no-follow-tags', '--recurse-submodules=no', ...(push.setUpstream ? ['--set-upstream'] : []),
-      '--', push.remote, `refs/heads/${branch}:${push.ref}`,
+      'push', '--no-follow-tags', '--recurse-submodules=no',
+      '--', push.remote, `${head}:${push.ref}`,
     ]);
+    // Git cannot infer a local upstream from a raw commit ID.
+    if (push.setUpstream) {
+      try {
+        await git(worktree, ['branch', `--set-upstream-to=${push.tracking}`, '--', branch]);
+      } catch {
+        return { branch, warning: `Push completado en ${branch}, pero no se pudo configurar el seguimiento remoto.` };
+      }
+    }
     return { branch };
   } catch (error) {
     return {

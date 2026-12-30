@@ -297,6 +297,7 @@ let renameBranchBusy = false;
 let pendingBranchRename;
 let opening = false;
 let writing = false;
+const pushing = new Set();
 let committing = false;
 let refreshAfterOpen = false;
 let checkingRemote = false;
@@ -1227,6 +1228,10 @@ function filterModifiedFiles() {
   reconcileRangeSelection();
 }
 
+function pushKey({ path, branch }) {
+  return JSON.stringify([path, branch]);
+}
+
 function pendingBranches() {
   return (activeView?.members ?? []).filter(({ push }) => push && (push.publish || push.ahead > 0));
 }
@@ -1327,8 +1332,16 @@ function updateGitButtons() {
   commitButton.disabled = busy || merging || !selected || !commitMessage.value.trim();
   aiCommitButton.disabled = busy || generatingCommitMessage || !activeView ||
     !checkboxes.some((checkbox) => checkbox.checked && !checkbox.indeterminate);
-  const hasPendingPush = pendingBranches().length > 0;
-  pushButton.disabled = busy || merging || !hasPendingPush;
+  const pending = pendingBranches();
+  const hasPendingPush = pending.length > 0;
+  const available = pending.some((member) => !pushing.has(pushKey(member)));
+  const pushBusy = !available && members.some((member) => pushing.has(pushKey(member)));
+  pushButton.disabled = busy || merging || !available;
+  if (pushBusy && pushButton.dataset.feedback !== 'loading') {
+    showButtonFeedback(pushButton, 'loading', 'Push en curso…');
+  } else if (!pushBusy && pushButton.dataset.feedback === 'loading') {
+    resetButtonFeedback(pushButton);
+  }
   cleanWorktree.hidden = busy || merging || total > 0 || hasPendingPush ||
     !members.length || members.some(({ error }) => error);
   fetchButton.disabled = busy || checkingRemote || !members.length;
@@ -1630,13 +1643,25 @@ commitForm.addEventListener('submit', (event) => {
   });
 });
 
-function pushSelectedBranches(selections) {
-  void runGitOperation(pushButton, {
-    working: 'Verificando el remoto antes del push…',
-    failure: 'No se pudo confirmar el resultado del push. Revisa el estado de Git.',
-    success: ({ branch }) => `Push completado en ${branch}.`,
-    run: () => window.visorgit.pushBranches(selections),
-  });
+async function pushSelectedBranches(selections) {
+  const keys = selections.map(pushKey);
+  if (keys.some((key) => pushing.has(key))) return;
+  const visible = () => activeView?.members.some((member) => keys.includes(pushKey(member)));
+  for (const key of keys) pushing.add(key);
+  updateGitButtons();
+  let feedback;
+  try {
+    const result = await window.visorgit.pushBranches(selections);
+    feedback = operationResult(result, ({ branch }) => `Push completado en ${branch}.`);
+  } catch {
+    feedback = { state: 'error', message: 'No se pudo confirmar el resultado del push. Revisa el estado de Git.' };
+  } finally {
+    if (opening) refreshAfterOpen = true;
+    else if (visible()) await refreshWorktree();
+    for (const key of keys) pushing.delete(key);
+    if (visible()) showButtonFeedback(pushButton, feedback.state, feedback.message);
+    updateGitButtons();
+  }
 }
 
 function pushSelection({ path, branch, head, push }) {
@@ -1645,7 +1670,7 @@ function pushSelection({ path, branch, head, push }) {
 
 pushButton.addEventListener('click', () => {
   if (pushButton.disabled) return;
-  const branches = pendingBranches();
+  const branches = pendingBranches().filter((member) => !pushing.has(pushKey(member)));
   if (activeView.type === 'worktree') {
     pushSelectedBranches(branches.map(pushSelection));
     return;

@@ -180,6 +180,7 @@ app.whenReady().then(async () => {
   let choosingFolder = false;
   let discarding = false;
   let writing = false;
+  const pushing = new Set();
   let browsingDuringWrite = false;
   let fetching;
   function activeWorktreeMap(members) {
@@ -932,15 +933,19 @@ app.whenReady().then(async () => {
     return readCommitHistory(worktree, hash, file);
   });
 
+  async function runWorktrees(worktrees, run) {
+    const results = [];
+    for (const worktree of worktrees) {
+      results.push({ path: worktree.path, ...await run(worktree) });
+    }
+    return { results };
+  }
+
   async function writeWorktrees(worktrees, write, { allowBrowsing = false } = {}) {
     writing = true;
     browsingDuringWrite = allowBrowsing;
     try {
-      const results = [];
-      for (const worktree of worktrees) {
-        results.push({ path: worktree.path, ...await write(worktree) });
-      }
-      return { results };
+      return await runWorktrees(worktrees, write);
     } finally {
       browsingDuringWrite = false;
       writing = false;
@@ -1064,7 +1069,7 @@ app.whenReady().then(async () => {
     }, { allowBrowsing: true });
   });
 
-  ipcMain.handle('worktree:push', (event, selections) => {
+  ipcMain.handle('worktree:push', async (event, selections) => {
     if (!isAppWindow(event)) return { error: 'No se pudo iniciar el push desde esta ventana.' };
     if (writing || discarding) return { error: 'Espera a que termine la operación en curso.' };
     if (!Array.isArray(selections) || !selections.length || selections.length > activeWorktrees.size) {
@@ -1079,11 +1084,15 @@ app.whenReady().then(async () => {
       }
       worktrees.add(worktree);
     }
-    const pendingFetch = fetching?.result;
-    return writeWorktrees(worktrees, async (worktree) => {
-      await pendingFetch;
-      return pushBranch(worktree);
-    });
+    const keys = selections.map(({ path, branch }) => JSON.stringify([path, branch]));
+    if (keys.some((key) => pushing.has(key))) return { error: 'Ya hay un push en curso para esa rama.' };
+    for (const key of keys) pushing.add(key);
+    try {
+      await fetching?.result;
+      return await runWorktrees(worktrees, pushBranch);
+    } finally {
+      for (const key of keys) pushing.delete(key);
+    }
   });
 
   ipcMain.handle('worktree:revert-pending', (event, selection) => {
