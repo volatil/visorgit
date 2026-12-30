@@ -23,7 +23,7 @@ app.on('second-instance', activateMainWindow);
 const appId = 'VisorGit.Desktop';
 if (process.platform === 'win32') app.setAppUserModelId(appId);
 
-const { mkdirSync, writeFileSync } = require('node:fs');
+const { existsSync, mkdirSync, renameSync, writeFileSync } = require('node:fs');
 const { lstat, readFile, realpath, stat } = require('node:fs/promises');
 const { dirname, join, posix, resolve } = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -53,6 +53,30 @@ const assets = new Map(['index.html', 'renderer.js', 'clone-dialog.js', 'diff-vi
 protocol.registerSchemesAsPrivileged([
   { scheme: 'visorgit', privileges: { standard: true, secure: true } },
 ]);
+
+// Windows obtiene el nombre y el icono del remitente del acceso del menú Inicio.
+function registerWindowsShortcut(icon) {
+  const programs = join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs');
+  const shortcut = join(programs, 'Visorgit.lnk');
+  const legacy = join(programs, 'Electron.lnk');
+  try {
+    if (existsSync(shortcut)) return;
+    if (existsSync(legacy)) {
+      const old = shell.readShortcutLink(legacy);
+      if (old.appUserModelId === appId && old.target === process.execPath) {
+        renameSync(legacy, shortcut);
+      }
+    }
+    const saved = shell.writeShortcutLink(shortcut, existsSync(shortcut) ? 'update' : 'create', {
+      target: process.execPath,
+      args: app.isPackaged ? '' : `"${app.getAppPath()}"`,
+      icon, iconIndex: 0, appUserModelId: appId,
+    });
+    if (!saved) console.warn('No se pudo registrar el acceso de Visorgit.');
+  } catch (error) {
+    console.warn('No se pudo registrar el acceso de Visorgit.', error.message);
+  }
+}
 
 app.whenReady().then(async () => {
   protocol.handle('visorgit', ({ url }) => {
@@ -109,6 +133,12 @@ app.whenReady().then(async () => {
   });
 
   if (process.platform === 'win32') {
+    // Al recibir el enlace, Electron necesita la ruta del proyecto en desarrollo.
+    const args = app.isPackaged ? [] : [app.getAppPath()];
+    if (!app.setAsDefaultProtocolClient('visorgit-open', process.execPath, args)) {
+      console.warn('No se pudo registrar el enlace de las notificaciones de Visorgit.');
+    }
+    registerWindowsShortcut(icon);
     window.setAppDetails({
       appId,
       appIconPath: icon,
@@ -151,7 +181,7 @@ app.whenReady().then(async () => {
   ipcMain.on('app:notify', (event, body) => {
     if (!isAppWindow(event) || typeof body !== 'string') return;
     if (window.isFocused() && !window.isMinimized()) return;
-    require('./notify')(body);
+    require('./notify')(body, appId, activateMainWindow);
   });
   ipcMain.on('app:set-zoom', (event, percent, preview) => {
     if (!isAppWindow(event) || !isZoomPercent(percent)) return;
